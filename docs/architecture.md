@@ -388,7 +388,7 @@ See the [Runbook](runbook.md) for operational commands, health check details, an
 The staging environment is provisioned with Terraform (`infra/terraform/staging/`) and deployed via GitHub Actions OIDC. It consists of:
 
 ```
-ALB (public subnets, HTTP :80)
+ALB (public subnets, HTTPS :443 at staging-api.pellizzonicode.com; HTTP :80 only redirects)
     └─► ECS Fargate (auction-kings-staging cluster, public subnets, public IP, ingress only from the ALB)
             │  API task:    0.25 vCPU / 512 MB — logs → CloudWatch /ecs/auction-kings-staging-api
             │  Worker task: 0.25 vCPU / 512 MB — logs → CloudWatch /ecs/auction-kings-staging-worker
@@ -402,6 +402,8 @@ ALB (public subnets, HTTP :80)
 ```
 
 **Network.** There is no NAT Gateway (ADR-012). The ECS tasks run in the public subnets with a public IP, and their outbound traffic (GHCR, Secrets Manager, SQS, CloudWatch Logs, Cognito) leaves through the Internet Gateway. Inbound traffic is limited by the security groups: the API accepts port 8080 from the ALB's security group only, and the worker has no ingress rule. RDS and ElastiCache are in the private subnets, which have no route to the internet, and accept connections from the API and worker security groups only.
+
+**HTTPS.** The API answers at `https://staging-api.pellizzonicode.com` (ADR-013). Terraform requests an ACM certificate for that name, validates it through DNS and points an alias record at the ALB, all in an existing Route 53 hosted zone that it does not manage. The ALB terminates TLS (`ELBSecurityPolicy-TLS13-1-2-2021-06`) and forwards plain HTTP to the API tasks; requests on port 80 get a 301 to HTTPS.
 
 `CI` runs on every PR and push (build, tests and an image build that pushes nothing). Everything that publishes is manual (`workflow_dispatch`), run in this order: `Publish Docker Images` → `Infrastructure – Staging` (Terraform plan/apply) → `Deploy to Staging`. Nothing is pushed to GHCR or AWS on merge. Both task definitions inject the MediatR secret as `MediatR__License`; the value must exist before they are applied.
 
@@ -478,3 +480,4 @@ Full context, consequences, and trade-offs for each ADR are in [decisions.md](de
 | ADR-010 | Aggregates report rule violations as `Result` | One error contract for the domain |
 | ADR-011 | Worker-to-API real-time notifications over a Redis Stream | The worker has no SignalR; one replica delivers each push |
 | ADR-012 | Staging without a NAT Gateway | Lower fixed cost; the ECS tasks get public IPs and stay closed by their security groups |
+| ADR-013 | HTTPS on staging with ACM | Tokens no longer cross the internet in clear text; an HTTPS frontend can call the API |

@@ -34,7 +34,6 @@ resource "aws_iam_role_policy" "ecs_execution_secrets" {
         aws_secretsmanager_secret.redis_auth.arn,
         aws_secretsmanager_secret.jwt_secret.arn,
         aws_secretsmanager_secret.mediatr_license.arn,
-        aws_secretsmanager_secret.dev_token_key.arn,
       ]
     }]
   })
@@ -217,6 +216,93 @@ resource "aws_iam_role_policy" "github_actions_alb" {
         "elasticloadbalancing:AddTags", "elasticloadbalancing:RemoveTags", "elasticloadbalancing:DescribeTags",
       ]
       Resource = "*"
+    }]
+  })
+}
+
+# -- TLS certificate and DNS records of the API (ACM, Route 53, listener certificates) --
+
+resource "aws_iam_role_policy" "github_actions_tls" {
+  name = "tls-dns"
+  role = aws_iam_role.github_actions_deploy.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        # Neither action supports resource-level permissions.
+        Sid      = "CertificateRequestAndList"
+        Effect   = "Allow"
+        Action   = ["acm:RequestCertificate", "acm:ListCertificates"]
+        Resource = "*"
+      },
+      {
+        Sid    = "CertificateManage"
+        Effect = "Allow"
+        # AddTagsToCertificate is needed to request a certificate with tags, before it has any; it grants nothing
+        # else, because deletion is limited by ARN (tls-certificate-delete below).
+        Action   = ["acm:DescribeCertificate", "acm:AddTagsToCertificate", "acm:ListTagsForCertificate"]
+        Resource = "arn:aws:acm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:certificate/*"
+      },
+      {
+        Sid      = "CertificateUntagOwn"
+        Effect   = "Allow"
+        Action   = "acm:RemoveTagsFromCertificate"
+        Resource = "arn:aws:acm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:certificate/*"
+        Condition = {
+          StringEquals = { "aws:ResourceTag/Project" = "auction-kings" }
+        }
+      },
+      {
+        Sid      = "DnsList"
+        Effect   = "Allow"
+        Action   = ["route53:ListHostedZones", "route53:ListHostedZonesByName"]
+        Resource = "*"
+      },
+      {
+        # Records can be written in this zone only. The id comes from a variable so that this policy depends on
+        # nothing that needs the permissions it grants.
+        Sid    = "DnsZone"
+        Effect = "Allow"
+        Action = [
+          "route53:GetHostedZone", "route53:ListResourceRecordSets", "route53:ListTagsForResource",
+          "route53:ChangeResourceRecordSets",
+        ]
+        Resource = "arn:aws:route53:::hostedzone/${var.dns.zone_id}"
+      },
+      {
+        Sid      = "DnsChangeStatus"
+        Effect   = "Allow"
+        Action   = "route53:GetChange"
+        Resource = "arn:aws:route53:::change/*"
+      },
+      {
+        Sid    = "ListenerCertificates"
+        Effect = "Allow"
+        Action = [
+          "elasticloadbalancing:DescribeListenerCertificates",
+          "elasticloadbalancing:AddListenerCertificates", "elasticloadbalancing:RemoveListenerCertificates",
+        ]
+        Resource = "*"
+      }
+    ]
+  })
+}
+
+# Deleting is limited to the certificate this configuration created, by ARN. A tag condition is not enough: the role
+# can tag certificates, so it could tag any certificate of the account and then delete it (issue #235). This policy
+# depends on the certificate, so it stays out of the bootstrap step of infra-staging.yml.
+resource "aws_iam_role_policy" "github_actions_tls_certificate" {
+  name = "tls-certificate-delete"
+  role = aws_iam_role.github_actions_deploy.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid      = "CertificateDeleteOwn"
+      Effect   = "Allow"
+      Action   = "acm:DeleteCertificate"
+      Resource = aws_acm_certificate.api.arn
     }]
   })
 }

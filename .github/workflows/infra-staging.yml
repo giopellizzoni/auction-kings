@@ -89,6 +89,7 @@ jobs:
             -target=aws_iam_role_policy.github_actions_tf_state \
             -target=aws_iam_role_policy.github_actions_networking \
             -target=aws_iam_role_policy.github_actions_alb \
+            -target=aws_iam_role_policy.github_actions_tls \
             -target=aws_iam_role_policy.github_actions_deploy \
             -target=aws_iam_role_policy.github_actions_rds \
             -target=aws_iam_role_policy.github_actions_elasticache \

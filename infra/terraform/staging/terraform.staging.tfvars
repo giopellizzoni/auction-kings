@@ -1,8 +1,8 @@
 # Staging variable values — committed and passed by CI (-var-file=terraform.staging.tfvars) to the
-# infrastructure and teardown workflows. Contains NO secrets: the DB password, Redis AUTH token, JWT
-# secret and /dev/token key come from random_password and live in Secrets Manager; the MediatR license
-# is set out of band. The image tags are only the initial value: the ECS services ignore
-# task_definition changes and deploy-staging.yml rolls out the real image.
+# infrastructure and teardown workflows. Contains NO secrets: the DB password, Redis AUTH token and JWT
+# secret come from random_password and live in Secrets Manager; the MediatR license is set out of band.
+# The image tags are only the initial value: the ECS services ignore task_definition changes and
+# deploy-staging.yml rolls out the real image.
 
 environment = "staging"
 aws_region  = "us-east-1"
@@ -15,6 +15,12 @@ vpc = {
   cidr            = "10.0.0.0/16"
   public_subnets  = ["10.0.1.0/24", "10.0.2.0/24"]
   private_subnets = ["10.0.11.0/24", "10.0.12.0/24"]
+}
+
+# The hosted zone of pellizzonicode.com, which exists outside this configuration.
+dns = {
+  zone_id      = "Z04287503L2YY8MQCIIT7"
+  api_hostname = "staging-api.pellizzonicode.com"
 }
 
 rds = {

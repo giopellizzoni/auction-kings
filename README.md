@@ -204,6 +204,7 @@ The same requests (with a token pasted in) are in
 
 ### Staging
 
+The API answers at `https://staging-api.pellizzonicode.com` (the `alb_url` output; plain HTTP redirects there).
 Terraform creates a real user pool (`infra/terraform/staging/cognito*.tf`), and the API task is configured
 with its id. Use the same commands without `--endpoint-url`, with your AWS credentials:
 
@@ -230,13 +231,13 @@ TOKEN=$(signin you@example.com 'Your-pass-42')
 credentials. The password policy is 8+ characters with a lowercase letter and a number. A staging teardown
 deletes the pool and its accounts.
 
-### Without Cognito: dev tokens
+### Without Cognito: dev tokens (Development only)
 
-In Development (and, key-protected, in staging) `POST /dev/token` still mints a local HS256 token for
-any user id and role. It is handy for scripts and tests, and is never a way to sign in real users:
+In Development `POST /dev/token` still mints a local HS256 token for any user id and role. It is handy for
+scripts and tests, and is never a way to sign in real users. Staging does not enable it:
 
 ```bash
-curl -s -X POST $API/dev/token -H "Content-Type: application/json" \
+curl -s -X POST http://localhost:5081/dev/token -H "Content-Type: application/json" \
   -d '{"userId":"00000000-0000-0000-0000-000000000001","role":"Admin"}' | jq -r .token
 ```
 

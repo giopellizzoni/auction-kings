@@ -118,7 +118,8 @@ different origin via CloudFront) will need anyway.
   `negotiate` is still blocked by CORS and hub access still requires a valid JWT.
 - Once origins are configured, browser WebSocket connections from any unlisted origin — including the API's
   own origin — get `403`. The API serves no browser UI that uses the hubs today.
-- Staging Terraform does not set origins yet; add a `cors.allowed_origins` input when the frontend lands.
+- Staging Terraform does not set origins yet; add a `cors.allowed_origins` input when the frontend lands. Staging
+  serves HTTPS (ADR-013), so a frontend on HTTPS only needs its origin listed.
 
 ---
 
@@ -168,7 +169,8 @@ The key was public the moment it was committed and remains in git history, so it
 - The placeholder stays in git history. It was never a real secret, but any environment that ever ran with it must be treated as compromised and re-keyed.
 - Developers must re-run `./scripts/setup-local-env.sh` once after pulling this change; until then the API refuses to start, with a message that says so.
 - The validator checks length and the known placeholder, not entropy. A short guessable value that is 32+ bytes would pass.
-- Staging enables `Features:EnableDevTokenEndpoint` for demos, and the endpoint mints tokens signed with the real staging secret for any role. Since then it is gated by `Features:DevTokenKey`: outside Development the API refuses to start with the endpoint on and no key (`DevTokenOptionsValidator`), and callers must send the key in `X-Dev-Token-Key` (compared in constant time; every refusal is a 404). Staging gets the key from Secrets Manager (`/auction-kings/staging/dev-token-key`). Anyone holding the key can still mint an `Admin` token, so treat it like the JWT secret.
+- Staging used to enable `Features:EnableDevTokenEndpoint` for demos, and the endpoint mints tokens signed with the real staging secret for any role, `Admin` included. **Resolved:** staging no longer enables it and has no key secret (ADR-013). The key gate stays in the code: outside Development the API refuses to start with the endpoint on and no `Features:DevTokenKey` (`DevTokenOptionsValidator`).
+- Staging still has `Jwt__Secret`, because the validator requires it in every environment, and the API still accepts tokens signed with it. Whoever can read that secret in Secrets Manager can sign such a token for any role.
 
 ---
 
@@ -331,3 +333,36 @@ Approximate us-east-1 list prices:
 - Each task has a public IP address, so the security group is the only thing between it and the internet: one over-permissive ingress rule would expose the task directly.
 - The private subnets have no outbound access. A future resource there that needs the internet or an AWS API needs a NAT Gateway or VPC endpoints.
 - This is a staging trade-off. For production, evaluate private subnets with a NAT Gateway or VPC endpoints again.
+
+---
+
+## ADR-013: HTTPS on Staging with ACM
+
+### Context
+
+Staging served plain HTTP. Cognito access tokens (in the header, and in the `access_token` query parameter of SignalR) and the `/dev/token` key crossed the internet in clear text, and a frontend served over HTTPS cannot call an HTTP API (mixed content). The project owner's domain, `pellizzonicode.com`, already has its DNS in a Route 53 hosted zone of the same AWS account.
+
+### Decision
+
+- **The API answers at `https://staging-api.pellizzonicode.com`.** One label below the apex, so a future `*.pellizzonicode.com` wildcard would cover it.
+- **Terraform owns the certificate and the records, not the zone.** It requests an ACM certificate for that name on each provisioning, validates it through a DNS record and creates an alias A record to the ALB. Certificates already in the account are neither used nor managed.
+- **The ALB terminates TLS** on 443 with `ELBSecurityPolicy-TLS13-1-2-2021-06`. Port 80 only answers with a 301 to HTTPS.
+- **The zone is referenced by id (`dns.zone_id`), with no data source.** `terraform import` reads data sources, and the deploy-role re-adoption in `infra-staging.yml` runs before the role has any Route 53 permission, so a zone lookup would block the first provisioning. For the same import step, the validation record uses `one()` instead of a `for_each` over a certificate that does not exist yet.
+- **The deploy role gets two inline policies.** `tls-dns`, applied by the bootstrap step of `infra-staging.yml` before the plan, requests and tags certificates and writes records in that zone only. `tls-certificate-delete`, created right after the certificate, allows `acm:DeleteCertificate` on that certificate's ARN only, so no other certificate of the account can be deleted, whatever its tags. A tag condition was rejected: the role can add the tag itself.
+- **Staging no longer enables `/dev/token`.** Its key could mint an `Admin` token for anyone who held it, and Cognito is the identity provider: users sign in there, and an `Admin` is added to the group with AWS admin credentials (`docs/runbook.md` §7). The endpoint stays available in Development; the application code is unchanged. The limitation about the JWT secret is in ADR-006.
+
+### Cost
+
+About nothing extra: public ACM certificates are free, the hosted zone already exists and is already paid for, and alias queries to a load balancer are not charged.
+
+### Limitations
+
+- Traffic between the ALB and the API tasks is plain HTTP inside the VPC.
+- The API does not read `X-Forwarded-Proto`, so absolute URLs it builds (the `Location` header of a `201`) start with `http://`; following one goes through the redirect.
+- The first provisioning can fail while IAM propagates the new permissions; running it again is enough.
+- The role can add tags to any certificate of the account. Limiting that by tag was left out: the AWS documentation does not say how tag conditions apply while a certificate is being requested, and tagging no longer leads to anything else.
+- Changing `dns.api_hostname` replaces the certificate, and the role is then denied deleting the old one: delete it with your own credentials and run the workflow again.
+- If a first apply fails right after the certificate is requested, run it again before a teardown, so that the delete permission exists.
+- These limits guard against mistakes, not against whoever controls the role: through `iam-roles` it can already rewrite its own inline policies. Restricting that is a separate change.
+- The deploy role's inline policies now take about 9,700 of the 10,240 characters IAM allows per role. A further large permission needs a managed policy.
+- The hostname is repeated in `deploy-staging.yml`, which only prints it.

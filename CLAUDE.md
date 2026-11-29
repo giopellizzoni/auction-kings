@@ -59,7 +59,7 @@ Clean Architecture: `API → Application → Domain ← Infrastructure`
 
 **Authentication:** Amazon Cognito is the identity provider (sign-up, sign-in and passwords live there; no user table or password code in the API). The API validates Cognito RS256 **access** tokens (`Cognito:Region`/`UserPoolId`/`ClientIds`, optional `MetadataAddress` for the emulator), maps `cognito:groups` to roles (groups `Bidder`, `Admin`; policies are role-exact) and uses `sub` as the user id. Locally Moto emulates Cognito: `moto-init` seeds a pool with fixed ids (HASH id strategy) that `appsettings.Development.json` pins, plus `seller@test.com`/`buyer@test.com` (Bidder) and `admin@test.com` (Admin), password `Test1234!`. Staging's pool is in `infra/terraform/staging/cognito*.tf`; a post-confirmation Lambda (`lambda.cognito-post-confirmation.tf`, code in `infra/lambda/cognito-post-confirmation/`) adds every confirmed account to `Bidder`. Moto runs no triggers, so locally `scripts/cognito-local-signup.sh <email> <password>` signs up, confirms, joins `Bidder` and prints an access token. `AuthenticationSetup` routes each bearer token by issuer: Cognito's to the Cognito scheme, anything else to the local HS256 scheme (dev tokens, tests). Walkthrough: README → "Authenticating with Cognito".
 
-**Dev token endpoint:** `POST /dev/token` mints a JWT for any user and role when `Features:EnableDevTokenEndpoint` is true (Development and staging). Outside Development it also requires `Features:DevTokenKey` (≥ 32 bytes, sent as `X-Dev-Token-Key`; staging reads it from Secrets Manager `/auction-kings/staging/dev-token-key`) — `DevTokenOptionsValidator` stops startup otherwise. Refusals are 404.
+**Dev token endpoint:** `POST /dev/token` mints a JWT for any user and role when `Features:EnableDevTokenEndpoint` is true — Development only; staging does not enable it and signs users in through Cognito (ADR-013). Outside Development the endpoint also requires `Features:DevTokenKey` (≥ 32 bytes, sent as `X-Dev-Token-Key`) — `DevTokenOptionsValidator` stops startup otherwise. Refusals are 404.
 
 ## Build Configuration
 
@@ -76,7 +76,8 @@ Clean Architecture: `API → Application → Domain ← Infrastructure`
 | Service             | Purpose                                                                   |
 | ------------------- | ------------------------------------------------------------------------- |
 | VPC                 | Isolated network with public/private subnets                              |
-| ALB                 | Public HTTP :80 entry point                                               |
+| ALB                 | Public entry point: HTTPS :443; HTTP :80 only redirects to it             |
+| ACM + Route 53      | Certificate and DNS records of `staging-api.pellizzonicode.com` (ADR-013); the hosted zone itself is not managed |
 | ECS Fargate         | API + Background Workers (0.25 vCPU / 512 MB each)                        |
 | GHCR (GitHub)       | Docker image registry for API and Worker (not ECR; pushed by `docker-publish.yml`) |
 | RDS PostgreSQL 16   | Primary database — `db.t4g.micro`, private subnet, encrypted              |

@@ -12,17 +12,18 @@
 # exactly "destroy-staging".
 #
 # What it removes: everything in the staging Terraform state — ECS
-# cluster/services, ALB, VPC, RDS (no final snapshot), ElastiCache,
-# SQS, Secrets Manager secrets (no recovery window), CloudWatch log
-# groups and the ECS IAM roles.
+# cluster/services, ALB, the API's certificate and DNS records, VPC,
+# RDS (no final snapshot), ElastiCache, SQS, Secrets Manager secrets
+# (no recovery window), CloudWatch log groups and the ECS IAM roles.
 #
 # What it keeps (free or near-free, needed to provision again):
 #   • the GitHub Actions deploy role and its inline policies — the
 #     identity this workflow runs as. It is moved out of the state first
 #     (scripts/staging-deploy-role.sh forget) and re-imported by the next
 #     infra-staging.yml run.
-#   • the S3 state bucket, the DynamoDB lock table and the GitHub OIDC
-#     provider (created outside this Terraform configuration).
+#   • the S3 state bucket, the DynamoDB lock table, the GitHub OIDC
+#     provider and the domain's Route 53 hosted zone (all created
+#     outside this Terraform configuration).
 # docs/runbook.md §7 explains how to delete those too, with admin
 # credentials, for a complete wipe of the account.
 #

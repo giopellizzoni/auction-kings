@@ -79,12 +79,11 @@ Notes:
   `.env.local` without touching anything else. Do not add `Jwt__Issuer`/`Jwt__Audience` there;
   they come from `appsettings.Development.json`.
 - `/dev/token` (see §8) works only when `Features:EnableDevTokenEndpoint` is `true` (otherwise
-  404). It is on in `appsettings.Development.json` — so for `dotnet run` and the all-in-one compose
-  file — and in staging. It mints a token for any user ID and role, including `Admin`, so outside
-  Development it also requires `Features:DevTokenKey` (≥ 32 bytes): callers must send it in the
-  `X-Dev-Token-Key` header, and any refusal is a plain 404. The API refuses to start outside
-  Development with the endpoint on and no key. Locally no key is set, so no header is needed;
-  for staging see §7.
+  404). It is on in `appsettings.Development.json` only — so for `dotnet run` and the all-in-one compose
+  file. Staging does not enable it (see §7 for tokens there). It mints a token for any user ID and role,
+  including `Admin`, so any other environment that enables it also needs `Features:DevTokenKey`
+  (≥ 32 bytes), sent in the `X-Dev-Token-Key` header; the API refuses to start outside Development with the
+  endpoint on and no key. Locally no key is set, so no header is needed.
 
 ---
 
@@ -272,33 +271,41 @@ curl -s 'http://localhost:9090/api/v1/targets' | jq '.data.activeTargets[0].heal
 
 ## 7. AWS Staging
 
-The staging environment runs on ECS Fargate. Access the staging API via the ALB DNS name output by Terraform:
+The staging environment runs on ECS Fargate. The API answers at `https://staging-api.pellizzonicode.com`; plain
+HTTP on port 80 only redirects there. The URL is also a Terraform output:
 
 ```bash
 cd infra/terraform/staging
-terraform output alb_url
+terraform output -raw alb_url
 ```
 
-**Get a token in staging:** `/dev/token` requires the key Terraform generated into Secrets Manager
-(output `dev_token_key_secretsmanager_secret_name`):
+The load balancer's own DNS name (`alb_dns_name`) does not match the certificate, so use the hostname.
+
+**Get a token in staging:** staging signs users in through Cognito only; `POST /dev/token` is off there
+(it answers 404). Sign up and confirm an account as in the README ("Staging"), then sign in:
 
 ```bash
-KEY=$(aws secretsmanager get-secret-value --secret-id /auction-kings/staging/dev-token-key \
-  --query SecretString --output text --region us-east-1)
-ALB=$(cd infra/terraform/staging && terraform output -raw alb_dns_name)
-curl -s -X POST "http://$ALB/dev/token" -H "Content-Type: application/json" \
-  -H "X-Dev-Token-Key: $KEY" \
-  -d '{"userId":"00000000-0000-0000-0000-000000000001","role":"Bidder"}' | jq -r .token
+cd infra/terraform/staging
+COGNITO="aws cognito-idp --region us-east-1"
+CLIENT=$(terraform output -raw api_cognito_user_pool_client_id)
+TOKEN=$($COGNITO initiate-auth --client-id $CLIENT --auth-flow USER_PASSWORD_AUTH \
+  --auth-parameters "USERNAME=you@example.com,PASSWORD=<password>" \
+  --query AuthenticationResult.AccessToken --output text)
 ```
 
-Without the header, or with a wrong key, the endpoint answers 404. Rotate the key with
-`terraform apply -replace=random_password.dev_token_key`, then restart the API service.
+A confirmed account is added to `Bidder` automatically. For an `Admin`, add the account to the group with your
+own AWS admin credentials, then sign in again (the groups travel inside the token):
+
+```bash
+$COGNITO admin-add-user-to-group \
+  --user-pool-id $(terraform output -raw users_cognito_user_pool_id) \
+  --username you@example.com --group-name Admin
+```
 
 **Check staging health:**
 
 ```bash
-ALB=$(terraform output -raw alb_dns_name)
-curl -s "http://$ALB/health/ready" | jq .
+curl -s "$(terraform output -raw alb_url)/health/ready" | jq .
 ```
 
 **Configuration names:** task-definition environment variables must mirror the configuration
@@ -348,6 +355,14 @@ Both ECS task definitions (API and worker) read it as `MediatR__License`. A task
 `Publish Docker Images` → `Infrastructure – Staging` → `Deploy to Staging`. Terraform reads its values from
 the committed, secret-free `infra/terraform/staging/terraform.staging.tfvars`.
 
+**Certificate and DNS (ADR-013).** `Infrastructure – Staging` requests the ACM certificate, writes its validation
+record and the alias record into the Route 53 hosted zone named by `dns.zone_id`, and waits until the certificate
+is issued (usually a few minutes). The first run that grants the deploy role its `tls-dns` policy can fail with
+`AccessDenied` while IAM propagates the permissions: run the workflow again. To use another hostname or zone,
+change `dns` in `terraform.staging.tfvars` and `API_HOSTNAME` in `deploy-staging.yml`. The deploy role may delete
+only the current certificate: after a hostname change, delete the old one with your own credentials and run the
+workflow again.
+
 ### Tearing staging down
 
 Run **Actions → Infrastructure – Staging Destroy → Run workflow** and type `destroy-staging` in the
@@ -355,14 +370,15 @@ Run **Actions → Infrastructure – Staging Destroy → Run workflow** and type
 
 1. moves the GitHub Actions deploy role and its inline policies out of the Terraform state
    (`scripts/staging-deploy-role.sh forget`) — the workflow runs as that role, so it must survive;
-2. runs `terraform destroy` on everything else: ECS, ALB, VPC, RDS (no final snapshot — the data is
-   gone), ElastiCache, SQS, Secrets Manager (no recovery window), log groups;
+2. runs `terraform destroy` on everything else: ECS, ALB, the API's certificate and DNS records, VPC, RDS
+   (no final snapshot — the data is gone), ElastiCache, SQS, Secrets Manager (no recovery window), log groups;
 3. fails if an ECS cluster, load balancer, RDS instance, ElastiCache group, NAT gateway, Elastic IP or VPC
    of the project is still there. Staging creates no NAT gateway or Elastic IP (ADR-012); those two checks
    catch leftovers from earlier setups.
 
 What remains costs nothing or a few cents a month: the deploy role, the GitHub OIDC provider, the
-`auction-kings-terraform-state` S3 bucket and the `auction-kings-terraform-locks` DynamoDB table.
+`auction-kings-terraform-state` S3 bucket and the `auction-kings-terraform-locks` DynamoDB table. The domain's
+Route 53 hosted zone is not part of staging: it stays, with its own monthly charge.
 
 **Bringing it back:** run `Infrastructure – Staging` (its first step imports the deploy role back into the
 state with `scripts/staging-deploy-role.sh adopt`), set the MediatR license value again (the secret is

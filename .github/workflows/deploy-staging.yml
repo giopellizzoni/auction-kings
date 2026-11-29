@@ -39,6 +39,7 @@ jobs:
       AWS_REGION: us-east-1
       ECS_CLUSTER: auction-kings-staging
       ECS_SERVICE: auction-kings-staging-api
+      API_HOSTNAME: staging-api.pellizzonicode.com
 
     steps:
       - name: Checkout
@@ -90,13 +91,10 @@ jobs:
           wait-for-minutes: 10
 
       - name: Print staging URL
+        # Same hostname as dns.api_hostname in terraform.staging.tfvars; the certificate does not cover the ALB name.
         run: |
-          ALB_DNS=$(aws elbv2 describe-load-balancers \
-            --names auction-kings-staging \
-            --query "LoadBalancers[0].DNSName" \
-            --output text)
-          echo "Staging URL: http://${ALB_DNS}"
-          echo "Health check: http://${ALB_DNS}/health/ready"
+          echo "Staging URL: https://${API_HOSTNAME}"
+          echo "Health check: https://${API_HOSTNAME}/health/ready"
 
   # ── Deploy Worker ───────────────────────────────────────────
   deploy-worker:
