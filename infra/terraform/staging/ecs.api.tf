@@ -101,10 +101,12 @@ resource "aws_ecs_service" "api" {
   desired_count   = var.ecs.api_desired_count
   launch_type     = "FARGATE"
 
+  # Public subnets with a public IP for outbound traffic through the Internet Gateway (no NAT Gateway, ADR-012).
+  # Inbound stays closed by the security group: only the ALB reaches port 8080.
   network_configuration {
-    subnets          = aws_subnet.private[*].id
+    subnets          = aws_subnet.public[*].id
     security_groups  = [aws_security_group.api.id]
-    assign_public_ip = false # Traffic via NAT Gateway
+    assign_public_ip = true
   }
 
   load_balancer {

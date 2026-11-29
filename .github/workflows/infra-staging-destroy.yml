@@ -12,9 +12,9 @@
 # exactly "destroy-staging".
 #
 # What it removes: everything in the staging Terraform state — ECS
-# cluster/services, ALB, NAT gateway + Elastic IP, VPC, RDS (no final
-# snapshot), ElastiCache, SQS, Secrets Manager secrets (no recovery
-# window), CloudWatch log groups and the ECS IAM roles.
+# cluster/services, ALB, VPC, RDS (no final snapshot), ElastiCache,
+# SQS, Secrets Manager secrets (no recovery window), CloudWatch log
+# groups and the ECS IAM roles.
 #
 # What it keeps (free or near-free, needed to provision again):
 #   • the GitHub Actions deploy role and its inline policies — the

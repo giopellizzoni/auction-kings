@@ -355,10 +355,11 @@ Run **Actions → Infrastructure – Staging Destroy → Run workflow** and type
 
 1. moves the GitHub Actions deploy role and its inline policies out of the Terraform state
    (`scripts/staging-deploy-role.sh forget`) — the workflow runs as that role, so it must survive;
-2. runs `terraform destroy` on everything else: ECS, ALB, NAT gateway + Elastic IP, VPC, RDS (no final
-   snapshot — the data is gone), ElastiCache, SQS, Secrets Manager (no recovery window), log groups;
+2. runs `terraform destroy` on everything else: ECS, ALB, VPC, RDS (no final snapshot — the data is
+   gone), ElastiCache, SQS, Secrets Manager (no recovery window), log groups;
 3. fails if an ECS cluster, load balancer, RDS instance, ElastiCache group, NAT gateway, Elastic IP or VPC
-   of the project is still there.
+   of the project is still there. Staging creates no NAT gateway or Elastic IP (ADR-012); those two checks
+   catch leftovers from earlier setups.
 
 What remains costs nothing or a few cents a month: the deploy role, the GitHub OIDC provider, the
 `auction-kings-terraform-state` S3 bucket and the `auction-kings-terraform-locks` DynamoDB table.
