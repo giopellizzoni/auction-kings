@@ -1,5 +1,6 @@
 using AuctionKings.Application.Abstractions;
 using AuctionKings.Application.Auctions.Commands.CloseAuction;
+using AuctionKings.Domain.Errors;
 using AuctionKings.Shared.Common;
 using MediatR;
 using Microsoft.Extensions.DependencyInjection;
@@ -74,8 +75,12 @@ public sealed partial class AuctionCloseWorker : BackgroundService
         {
             try
             {
-                var result = await sender.Send(new CloseAuctionCommand(auction.Id), cancellationToken);
-                if (result.IsFailure)
+                var result = await sender.Send(new CloseAuctionCommand(auction.Id, Force: false), cancellationToken);
+                if (result.IsFailure && result.Error == DomainErrors.Auction.NotYetEnded)
+                {
+                    LogAuctionExtended(_logger, auction.Id);
+                }
+                else if (result.IsFailure)
                 {
                     LogCloseFailed(_logger, auction.Id, result.Error);
                 }
@@ -93,6 +98,9 @@ public sealed partial class AuctionCloseWorker : BackgroundService
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Found {Count} expired auction(s) to close.")]
     private static partial void LogExpiredAuctions(ILogger logger, int count);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Auction {Id} was extended and has not ended yet; not closed.")]
+    private static partial void LogAuctionExtended(ILogger logger, Guid id);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to close auction {Id}: {Error}")]
     private static partial void LogCloseFailed(ILogger logger, Guid id, Error error);

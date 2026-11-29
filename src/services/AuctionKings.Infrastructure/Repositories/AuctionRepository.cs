@@ -87,7 +87,10 @@ internal sealed class AuctionRepository : IAuctionRepository
         int batchSize,
         CancellationToken cancellationToken = default)
     {
+        // Untracked on purpose: the close worker reloads each auction with the same context, and a tracked instance
+        // from this listing would hide an EndTime extended by a bid in between.
         return await _context.Auctions
+            .AsNoTracking()
             .Where(a => a.Status == AuctionStatus.Active && a.EndTime <= now)
             .OrderBy(a => a.EndTime)
             .Take(batchSize)

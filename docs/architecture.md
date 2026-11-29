@@ -165,7 +165,7 @@ All use-cases flow through MediatR. Commands mutate state; queries are read-only
 | `CreateAuctionCommand` | Create and persist a new auction |
 | `PlaceBidCommand` | Validate and record a bid; raises `BidPlacedEvent` |
 | `ActivateAuctionCommand` | Activate a due `Pending` auction; cancels one that ended without being activated (returns an `ActivationOutcome`) |
-| `CloseAuctionCommand` | Transition auction to `Closed`; raises `AuctionClosedEvent` |
+| `CloseAuctionCommand` | Transition auction to `Closed`; raises `AuctionClosedEvent`. The close worker (`Force = false`) only closes auctions whose `EndTime` was reached, so an anti-sniping extension is respected; the admin endpoint (`Force = true`) closes at any time |
 
 ### Queries
 

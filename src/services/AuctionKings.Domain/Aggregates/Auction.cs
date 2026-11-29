@@ -165,6 +165,26 @@ public sealed class Auction : AggregateRoot
         return Result.Success(bid);
     }
 
+    /// <summary>
+    /// Automatic close: only an Active auction whose <see cref="EndTime"/> has been reached. A bid placed near the
+    /// end extends <see cref="EndTime"/> (anti-sniping), so a caller that saw the auction as expired may be too early.
+    /// </summary>
+    public Result CloseExpired(DateTime now)
+    {
+        if (Status != AuctionStatus.Active)
+        {
+            return Result.Failure(DomainErrors.Auction.NotActive);
+        }
+
+        if (now < EndTime)
+        {
+            return Result.Failure(DomainErrors.Auction.NotYetEnded);
+        }
+
+        return Close(now);
+    }
+
+    /// <summary>Closes the auction regardless of <see cref="EndTime"/> (administrative close).</summary>
     public Result Close(DateTime now)
     {
         if (Status == AuctionStatus.Closed)

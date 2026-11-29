@@ -187,6 +187,84 @@ public sealed class AuctionTests
     }
 
     [Fact]
+    public void Auction_CloseExpired_BeforeEndTime_ShouldFailWithNotYetEndedAndChangeNothing()
+    {
+        var auction = CreateActiveAuction();
+        var version = auction.Version;
+
+        var result = auction.CloseExpired(auction.EndTime.AddTicks(-1));
+
+        Assert.True(result.IsFailure);
+        Assert.Equal(DomainErrors.Auction.NotYetEnded, result.Error);
+        Assert.Equal(ErrorType.Conflict, result.Error.Type);
+        Assert.Equal(AuctionStatus.Active, auction.Status);
+        Assert.Equal(version, auction.Version);
+        Assert.Empty(auction.GetDomainEvents());
+    }
+
+    [Fact]
+    public void Auction_CloseExpired_ExactlyAtEndTime_ShouldCloseAndDetermineWinner()
+    {
+        var auction = CreateActiveAuction();
+        var bidderId = Guid.NewGuid();
+        auction.PlaceBid(bidderId, new Money(110m, "USD"), Now);
+        auction.ClearDomainEvents();
+
+        var result = auction.CloseExpired(auction.EndTime);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(AuctionStatus.Closed, auction.Status);
+        Assert.Equal(bidderId, auction.WinnerId);
+        Assert.Contains(auction.GetDomainEvents(), e => e is AuctionClosedEvent);
+        Assert.Contains(auction.GetDomainEvents(), e => e is WinnerDeterminedEvent);
+    }
+
+    [Fact]
+    public void Auction_CloseExpired_AfterAntiSnipingExtension_ShouldOnlyCloseAtTheNewEndTime()
+    {
+        var auction = CreateActiveAuction();
+        var originalEndTime = auction.EndTime;
+        auction.PlaceBid(Guid.NewGuid(), new Money(110m, "USD"), originalEndTime.AddMinutes(-1));
+
+        var atOriginalEnd = auction.CloseExpired(originalEndTime);
+
+        Assert.True(atOriginalEnd.IsFailure);
+        Assert.Equal(DomainErrors.Auction.NotYetEnded, atOriginalEnd.Error);
+        Assert.Equal(AuctionStatus.Active, auction.Status);
+
+        var atNewEnd = auction.CloseExpired(auction.EndTime);
+
+        Assert.True(atNewEnd.IsSuccess);
+        Assert.Equal(AuctionStatus.Closed, auction.Status);
+    }
+
+    [Fact]
+    public void Auction_CloseExpired_PendingAuction_ShouldFailWithNotActive()
+    {
+        var auction = CreatePendingAuction(DateTime.UtcNow.AddHours(2));
+
+        var result = auction.CloseExpired(auction.EndTime.AddSeconds(1));
+
+        Assert.True(result.IsFailure);
+        Assert.Equal(DomainErrors.Auction.NotActive, result.Error);
+        Assert.Equal(AuctionStatus.Pending, auction.Status);
+    }
+
+    [Fact]
+    public void Auction_CloseExpired_AlreadyClosed_ShouldFailWithNotActive()
+    {
+        var auction = CreateActiveAuction();
+        auction.Close(Now);
+        auction.ClearDomainEvents();
+
+        var result = auction.CloseExpired(auction.EndTime);
+
+        Assert.True(result.IsFailure);
+        Assert.Equal(DomainErrors.Auction.NotActive, result.Error);
+        Assert.Empty(auction.GetDomainEvents());
+    }
+
+    [Fact]
     public void Auction_PlaceBid_RaisesBidPlacedEvent()
     {
         var auction = CreateActiveAuction();

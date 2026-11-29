@@ -123,7 +123,7 @@ public sealed class AuctionsController : ApiControllerBase
         CancellationToken cancellationToken
     )
     {
-        var command = new CloseAuctionCommand(id);
+        var command = new CloseAuctionCommand(id, Force: true);
         var result = await _sender.Send(command, cancellationToken);
 
         if (result.IsFailure)
