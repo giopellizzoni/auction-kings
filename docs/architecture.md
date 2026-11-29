@@ -286,6 +286,7 @@ PostgreSQL's `xmin` was the original choice (ADR-001) but is not used: Npgsql 10
 
 1. Redis cache (fast path, 24 h TTL): a stored response is replayed with no side effects.
 2. Atomic reservation of the key in the PostgreSQL `IdempotencyStore` (survives cache eviction). A completed duplicate replays the stored response; a duplicate whose first request is still in flight raises `DuplicateCommandException` (HTTP 409).
+3. Every returned response is stored, business-rule failures (such as `Auction.BidTooLow`) included. The exceptions are a thrown exception and `Auction.ConcurrencyConflict`, which is transient: both release the key, so a retry with the same `X-Request-Id` runs again.
 
 ### JWT Authentication (current)
 

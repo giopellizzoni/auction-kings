@@ -1,6 +1,8 @@
 using System.Text.Json;
 using AuctionKings.Application.Abstractions;
 using AuctionKings.Application.Exceptions;
+using AuctionKings.Domain.Errors;
+using AuctionKings.Shared.Common;
 using MediatR;
 
 namespace AuctionKings.Application.Behaviors;
@@ -49,7 +51,7 @@ public sealed class IdempotencyBehavior<TRequest, TResponse> : IPipelineBehavior
                 throw new DuplicateCommandException(key);
         }
 
-        // 3. Execute the handler; release reservation on any failure.
+        // 3. Execute the handler; release the reservation if it throws.
         TResponse response;
         try
         {
@@ -59,6 +61,14 @@ public sealed class IdempotencyBehavior<TRequest, TResponse> : IPipelineBehavior
         {
             await _idempotencyService.ReleaseAsync(key, CancellationToken.None);
             throw;
+        }
+
+        // A concurrency conflict is transient and changed nothing: storing it would replay the 409 for the whole
+        // TTL to a client that retries with the same key, so free the key instead.
+        if (response is Result { IsFailure: true } result && result.Error == DomainErrors.Auction.ConcurrencyConflict)
+        {
+            await _idempotencyService.ReleaseAsync(key, CancellationToken.None);
+            return response;
         }
 
         // 4. Persist response so future duplicates get a replay.
