@@ -99,7 +99,7 @@ Clean Architecture: `API → Application → Domain ← Infrastructure`
 | Multi-AZ RDS             | High-availability PostgreSQL                              |
 | ElastiCache cluster mode | Scaled Redis                                              |
 
-**Notes:** No API Gateway — ALB routes directly to ECS (required for WebSocket/SignalR). RDS and ElastiCache are in private subnets; only ALB is public. SignalR scaling uses the Redis backplane across API replicas.
+**Notes:** No API Gateway — ALB routes directly to ECS (required for WebSocket/SignalR). RDS and ElastiCache are in private subnets with no route to the internet. There is no NAT Gateway (ADR-012): the ECS tasks run in the public subnets with a public IP for outbound traffic, but their security groups allow no inbound traffic except API port 8080 from the ALB. SignalR scaling uses the Redis backplane across API replicas.
 
 ## CI/CD
 

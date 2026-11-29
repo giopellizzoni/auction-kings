@@ -1,10 +1,10 @@
+# The private subnets hold only RDS and ElastiCache and have no way out to the internet: the table keeps just the
+# VPC's implicit local route. Anything that needs outbound access belongs in a public subnet (ADR-012).
 resource "aws_route_table" "private" {
   vpc_id = aws_vpc.this.id
 
-  route {
-    cidr_block     = "0.0.0.0/0"
-    nat_gateway_id = aws_nat_gateway.this.id
-  }
+  # An explicit empty list: omitting the argument would leave routes that already exist in place.
+  route = []
 
   tags = merge(local.common_tags, {
     Name = "${local.name_prefix}-private-rt"

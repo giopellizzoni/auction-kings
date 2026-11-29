@@ -388,8 +388,8 @@ See the [Runbook](runbook.md) for operational commands, health check details, an
 The staging environment is provisioned with Terraform (`infra/terraform/staging/`) and deployed via GitHub Actions OIDC. It consists of:
 
 ```
-ALB (public, HTTP :80)
-    └─► ECS Fargate (auction-kings-staging cluster)
+ALB (public subnets, HTTP :80)
+    └─► ECS Fargate (auction-kings-staging cluster, public subnets, public IP, ingress only from the ALB)
             │  API task:    0.25 vCPU / 512 MB — logs → CloudWatch /ecs/auction-kings-staging-api
             │  Worker task: 0.25 vCPU / 512 MB — logs → CloudWatch /ecs/auction-kings-staging-worker
             │  Images from GHCR: ghcr.io/<owner>/<repo>-api and -worker
@@ -400,6 +400,8 @@ ALB (public, HTTP :80)
             └─► Secrets Manager (DB password, Redis AUTH, JWT secret,
                                  MediatR license: created empty, value set out of band)
 ```
+
+**Network.** There is no NAT Gateway (ADR-012). The ECS tasks run in the public subnets with a public IP, and their outbound traffic (GHCR, Secrets Manager, SQS, CloudWatch Logs, Cognito) leaves through the Internet Gateway. Inbound traffic is limited by the security groups: the API accepts port 8080 from the ALB's security group only, and the worker has no ingress rule. RDS and ElastiCache are in the private subnets, which have no route to the internet, and accept connections from the API and worker security groups only.
 
 `CI` runs on every PR and push (build, tests and an image build that pushes nothing). Everything that publishes is manual (`workflow_dispatch`), run in this order: `Publish Docker Images` → `Infrastructure – Staging` (Terraform plan/apply) → `Deploy to Staging`. Nothing is pushed to GHCR or AWS on merge. Both task definitions inject the MediatR secret as `MediatR__License`; the value must exist before they are applied.
 
@@ -475,3 +477,4 @@ Full context, consequences, and trade-offs for each ADR are in [decisions.md](de
 | ADR-009 | Versioned cache scopes | Constant-time invalidation without scanning keys |
 | ADR-010 | Aggregates report rule violations as `Result` | One error contract for the domain |
 | ADR-011 | Worker-to-API real-time notifications over a Redis Stream | The worker has no SignalR; one replica delivers each push |
+| ADR-012 | Staging without a NAT Gateway | Lower fixed cost; the ECS tasks get public IPs and stay closed by their security groups |

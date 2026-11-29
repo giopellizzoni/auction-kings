@@ -50,10 +50,12 @@ resource "aws_ecs_service" "worker" {
   desired_count   = var.ecs.worker_desired_count
   launch_type     = "FARGATE"
 
+  # Public subnets with a public IP for outbound traffic through the Internet Gateway (no NAT Gateway, ADR-012).
+  # The security group has no ingress rule, so nothing can connect to the task.
   network_configuration {
-    subnets          = aws_subnet.private[*].id
+    subnets          = aws_subnet.public[*].id
     security_groups  = [aws_security_group.worker.id]
-    assign_public_ip = false
+    assign_public_ip = true
   }
 
   deployment_circuit_breaker {

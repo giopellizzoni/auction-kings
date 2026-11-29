@@ -298,3 +298,36 @@ Through the API this was not reachable, because `ValidationBehavior` runs before
 - If no API replica is running, entries wait (up to the cap and the 10-minute age limit) and are then dropped.
 - Polling: SE.Redis has no blocking `XREADGROUP`, so the relay polls every 500 ms when idle, which adds up to that much latency.
 - A client that is offline when the push happens does not get it later; the UI still has to load current state on connect.
+
+---
+
+## ADR-012: Staging without a NAT Gateway
+
+### Context
+
+The ECS tasks ran in private subnets and reached the internet through one NAT Gateway: the images come from GHCR (outside AWS), and the tasks also call Secrets Manager, SQS, CloudWatch Logs and Cognito. The NAT Gateway was a fixed cost paid for as long as staging existed, whatever its traffic.
+
+### Decision
+
+- **Remove the NAT Gateway and its Elastic IP.** The API and worker tasks run in the public subnets with `assign_public_ip = true`, and their outbound traffic leaves through the existing Internet Gateway.
+- **Inbound stays closed by the security groups, which do not change.** The API accepts port 8080 from the ALB's security group only; the worker has no ingress rule.
+- **RDS and ElastiCache stay in the private subnets**, whose route table now has only the VPC's local route. Their security groups reference the API and worker groups, so they keep working with the tasks in other subnets.
+- **VPC endpoints were rejected as a replacement.** They cannot reach GHCR, and the interface endpoints for the AWS services would cost more than the NAT Gateway.
+- **The deploy role keeps its NAT and Elastic IP permissions** for now, and the destroy workflow still checks for leftovers of both.
+
+### Cost
+
+Approximate us-east-1 list prices:
+
+| | Per month |
+|---|---|
+| NAT Gateway removed | − US$ 32.85, plus − US$ 0.045 per GB processed |
+| NAT Gateway's Elastic IP removed | − US$ 3.65 |
+| Public IPv4 for the two tasks added (a little more during deployments) | + US$ 7.30 |
+| **Net saving** | **about US$ 29, plus the data-processing charge** |
+
+### Limitations
+
+- Each task has a public IP address, so the security group is the only thing between it and the internet: one over-permissive ingress rule would expose the task directly.
+- The private subnets have no outbound access. A future resource there that needs the internet or an AWS API needs a NAT Gateway or VPC endpoints.
+- This is a staging trade-off. For production, evaluate private subnets with a NAT Gateway or VPC endpoints again.
