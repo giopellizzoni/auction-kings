@@ -239,18 +239,15 @@ resource "aws_iam_role_policy" "github_actions_tls" {
       {
         Sid    = "CertificateManage"
         Effect = "Allow"
-        Action = [
-          "acm:DescribeCertificate",
-          "acm:AddTagsToCertificate", "acm:ListTagsForCertificate", "acm:RemoveTagsFromCertificate",
-        ]
+        # AddTagsToCertificate is needed to request a certificate with tags, before it has any; it grants nothing
+        # else, because deletion is limited by ARN (tls-certificate-delete below).
+        Action   = ["acm:DescribeCertificate", "acm:AddTagsToCertificate", "acm:ListTagsForCertificate"]
         Resource = "arn:aws:acm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:certificate/*"
       },
       {
-        # Only certificates carrying this project's tag (the provider's default_tags), so the teardown cannot
-        # delete another certificate of the account.
-        Sid      = "CertificateDeleteOwn"
+        Sid      = "CertificateUntagOwn"
         Effect   = "Allow"
-        Action   = "acm:DeleteCertificate"
+        Action   = "acm:RemoveTagsFromCertificate"
         Resource = "arn:aws:acm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:certificate/*"
         Condition = {
           StringEquals = { "aws:ResourceTag/Project" = "auction-kings" }
@@ -289,6 +286,24 @@ resource "aws_iam_role_policy" "github_actions_tls" {
         Resource = "*"
       }
     ]
+  })
+}
+
+# Deleting is limited to the certificate this configuration created, by ARN. A tag condition is not enough: the role
+# can tag certificates, so it could tag any certificate of the account and then delete it (issue #235). This policy
+# depends on the certificate, so it stays out of the bootstrap step of infra-staging.yml.
+resource "aws_iam_role_policy" "github_actions_tls_certificate" {
+  name = "tls-certificate-delete"
+  role = aws_iam_role.github_actions_deploy.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid      = "CertificateDeleteOwn"
+      Effect   = "Allow"
+      Action   = "acm:DeleteCertificate"
+      Resource = aws_acm_certificate.api.arn
+    }]
   })
 }
 

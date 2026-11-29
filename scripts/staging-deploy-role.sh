@@ -23,6 +23,7 @@ declare -A POLICIES=(
   [github_actions_networking]="vpc-networking"
   [github_actions_alb]="load-balancer"
   [github_actions_tls]="tls-dns"
+  [github_actions_tls_certificate]="tls-certificate-delete"
   [github_actions_deploy]="ecs-deploy"
   [github_actions_rds]="rds"
   [github_actions_elasticache]="elasticache"

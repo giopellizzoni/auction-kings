@@ -359,7 +359,9 @@ the committed, secret-free `infra/terraform/staging/terraform.staging.tfvars`.
 record and the alias record into the Route 53 hosted zone named by `dns.zone_id`, and waits until the certificate
 is issued (usually a few minutes). The first run that grants the deploy role its `tls-dns` policy can fail with
 `AccessDenied` while IAM propagates the permissions: run the workflow again. To use another hostname or zone,
-change `dns` in `terraform.staging.tfvars` and `API_HOSTNAME` in `deploy-staging.yml`.
+change `dns` in `terraform.staging.tfvars` and `API_HOSTNAME` in `deploy-staging.yml`. The deploy role may delete
+only the current certificate: after a hostname change, delete the old one with your own credentials and run the
+workflow again.
 
 ### Tearing staging down
 

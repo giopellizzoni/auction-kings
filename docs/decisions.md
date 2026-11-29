@@ -348,7 +348,7 @@ Staging served plain HTTP. Cognito access tokens (in the header, and in the `acc
 - **Terraform owns the certificate and the records, not the zone.** It requests an ACM certificate for that name on each provisioning, validates it through a DNS record and creates an alias A record to the ALB. Certificates already in the account are neither used nor managed.
 - **The ALB terminates TLS** on 443 with `ELBSecurityPolicy-TLS13-1-2-2021-06`. Port 80 only answers with a 301 to HTTPS.
 - **The zone is referenced by id (`dns.zone_id`), with no data source.** `terraform import` reads data sources, and the deploy-role re-adoption in `infra-staging.yml` runs before the role has any Route 53 permission, so a zone lookup would block the first provisioning. For the same import step, the validation record uses `one()` instead of a `for_each` over a certificate that does not exist yet.
-- **The deploy role gets a `tls-dns` inline policy**, applied by the bootstrap step of `infra-staging.yml` before the plan. It can write records in that zone only, and delete only certificates tagged `Project=auction-kings`.
+- **The deploy role gets two inline policies.** `tls-dns`, applied by the bootstrap step of `infra-staging.yml` before the plan, requests and tags certificates and writes records in that zone only. `tls-certificate-delete`, created right after the certificate, allows `acm:DeleteCertificate` on that certificate's ARN only, so no other certificate of the account can be deleted, whatever its tags. A tag condition was rejected: the role can add the tag itself.
 - **Staging no longer enables `/dev/token`.** Its key could mint an `Admin` token for anyone who held it, and Cognito is the identity provider: users sign in there, and an `Admin` is added to the group with AWS admin credentials (`docs/runbook.md` §7). The endpoint stays available in Development; the application code is unchanged. The limitation about the JWT secret is in ADR-006.
 
 ### Cost
@@ -360,5 +360,9 @@ About nothing extra: public ACM certificates are free, the hosted zone already e
 - Traffic between the ALB and the API tasks is plain HTTP inside the VPC.
 - The API does not read `X-Forwarded-Proto`, so absolute URLs it builds (the `Location` header of a `201`) start with `http://`; following one goes through the redirect.
 - The first provisioning can fail while IAM propagates the new permissions; running it again is enough.
-- The deploy role's inline policies now take about 9,500 of the 10,240 characters IAM allows per role. A further large permission needs a managed policy.
+- The role can add tags to any certificate of the account. Limiting that by tag was left out: the AWS documentation does not say how tag conditions apply while a certificate is being requested, and tagging no longer leads to anything else.
+- Changing `dns.api_hostname` replaces the certificate, and the role is then denied deleting the old one: delete it with your own credentials and run the workflow again.
+- If a first apply fails right after the certificate is requested, run it again before a teardown, so that the delete permission exists.
+- These limits guard against mistakes, not against whoever controls the role: through `iam-roles` it can already rewrite its own inline policies. Restricting that is a separate change.
+- The deploy role's inline policies now take about 9,700 of the 10,240 characters IAM allows per role. A further large permission needs a managed policy.
 - The hostname is repeated in `deploy-staging.yml`, which only prints it.
