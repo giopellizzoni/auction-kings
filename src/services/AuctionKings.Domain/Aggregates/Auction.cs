@@ -24,6 +24,12 @@ public sealed class Auction : AggregateRoot
     public Guid? WinnerId { get; private set; }
     public int Version { get; private set; }
 
+    /// <summary>
+    /// The bids held by this instance. An auction loaded to run a command holds only the open ones
+    /// (<see cref="BidStatus.Winning"/>/<see cref="BidStatus.Active"/>) plus those placed on it since, which is all
+    /// the rules here need: never use <c>Bids.Count</c> as the auction's number of bids, and do not write a rule that
+    /// depends on closed bids without changing what the repository loads.
+    /// </summary>
     public IReadOnlyList<Bid> Bids => _bids.AsReadOnly();
 
     private Auction() : base(Guid.NewGuid()) { }

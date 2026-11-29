@@ -27,6 +27,18 @@ public sealed class AuctionReadEndpointTests(AuthApiFactory factory)
         Assert.Equal(3, item.GetProperty("bidCount").GetInt32());
     }
 
+    [Fact]
+    public async Task GetAuctionById_reports_the_number_of_bids()
+    {
+        var auctionId = await SeedAuctionEndingSoonAsync(bidCount: 2);
+        var client = factory.CreateClient();
+
+        var details = await client.GetFromJsonAsync<JsonElement>($"api/v1/auctions/{auctionId}");
+
+        Assert.Equal(2, details.GetProperty("bidCount").GetInt32());
+        Assert.Equal(120m, details.GetProperty("currentPrice").GetDecimal());
+    }
+
     // Ends within minutes so it sorts onto the first page whatever the other tests of the collection created.
     private async Task<Guid> SeedAuctionEndingSoonAsync(int bidCount)
     {

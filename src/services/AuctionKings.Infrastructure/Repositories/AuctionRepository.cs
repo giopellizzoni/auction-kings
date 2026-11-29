@@ -15,9 +15,29 @@ internal sealed class AuctionRepository : IAuctionRepository
 
     public async Task<Auction?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
     {
+        // Only the open bids: the aggregate's rules never read the outbid/won/cancelled ones, and loading them
+        // would make every bid on a busy auction slower than the one before.
         return await _context.Auctions
-            .Include(a => a.Bids)
+            .Include(a => a.Bids.Where(b => b.Status == BidStatus.Winning || b.Status == BidStatus.Active))
             .FirstOrDefaultAsync(a => a.Id == id, cancellationToken);
+    }
+
+    public async Task<AuctionDetailDto?> GetDetailsAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        return await _context.Auctions
+            .AsNoTracking()
+            .Where(a => a.Id == id)
+            .Select(a => new AuctionDetailDto(
+                a.Id,
+                a.Title,
+                a.Description,
+                a.CurrentPrice.Amount,
+                a.CurrentPrice.Currency,
+                a.StartTime,
+                a.EndTime,
+                a.Status,
+                _context.Bids.Count(b => b.AuctionId == a.Id)))
+            .FirstOrDefaultAsync(cancellationToken);
     }
 
     public async Task<IReadOnlyList<AuctionSummaryDto>> GetActiveAuctionSummariesAsync(

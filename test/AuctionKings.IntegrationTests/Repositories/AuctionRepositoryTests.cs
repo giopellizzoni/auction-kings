@@ -1,4 +1,5 @@
 using AuctionKings.Domain.Aggregates;
+using AuctionKings.Domain.Enums;
 using AuctionKings.Domain.ValueObjects;
 using AuctionKings.Infrastructure.Repositories;
 using AuctionKings.IntegrationTests.Infrastructure;
@@ -114,6 +115,62 @@ public sealed class AuctionRepositoryTests
         Assert.Equal("USD", withBids.Currency);
         Assert.Equal(0, Assert.Single(summaries, a => a.Id == withoutBidsId).BidCount);
         Assert.Empty(readContext.ChangeTracker.Entries());
+    }
+
+    [Fact]
+    public async Task AuctionRepository_GetById_ShouldLoadOnlyTheOpenBids()
+    {
+        var auctionId = await AddActiveAuctionWithBidsAsync(bidCount: 5);
+
+        await using var readContext = _fixture.CreateDbContext();
+        var auction = await new AuctionRepository(readContext).GetByIdAsync(auctionId);
+
+        Assert.NotNull(auction);
+        var open = Assert.Single(auction.Bids); // the four outbid ones stay in the database
+        Assert.Equal(BidStatus.Winning, open.Status);
+        Assert.Equal(150m, open.Amount.Amount);
+        Assert.Equal(5, await readContext.Bids.CountAsync(b => b.AuctionId == auctionId));
+    }
+
+    [Fact]
+    public async Task AuctionRepository_GetDetails_ShouldCountEveryBidWithoutTrackingAnything()
+    {
+        var auctionId = await AddActiveAuctionWithBidsAsync(bidCount: 3);
+
+        await using var readContext = _fixture.CreateDbContext();
+        var details = await new AuctionRepository(readContext).GetDetailsAsync(auctionId);
+
+        Assert.NotNull(details);
+        Assert.Equal(auctionId, details.Id);
+        Assert.Equal("Auction With Bids", details.Title);
+        Assert.Equal("Listing read model", details.Description);
+        Assert.Equal(130m, details.CurrentPrice);
+        Assert.Equal("USD", details.Currency);
+        Assert.Equal(AuctionStatus.Active, details.Status);
+        Assert.Equal(TimeSpan.FromDays(1), details.EndTime - details.StartTime);
+        Assert.Equal(3, details.BidCount);
+        Assert.Empty(readContext.ChangeTracker.Entries());
+    }
+
+    [Fact]
+    public async Task AuctionRepository_GetDetails_UnknownAuction_ShouldReturnNull()
+    {
+        await using var readContext = _fixture.CreateDbContext();
+
+        Assert.Null(await new AuctionRepository(readContext).GetDetailsAsync(Guid.NewGuid()));
+    }
+
+    [Fact]
+    public async Task Migrations_ShouldIndexBidsByAuctionAndStatus()
+    {
+        await using var context = _fixture.CreateDbContext();
+
+        var definitions = await context.Database
+            .SqlQuery<string>(
+                $"SELECT indexdef AS \"Value\" FROM pg_indexes WHERE indexname = 'ix_bids_auction_id_status'")
+            .ToListAsync();
+
+        Assert.Contains("(auction_id, status)", Assert.Single(definitions));
     }
 
     private async Task<Guid> AddActiveAuctionWithBidsAsync(int bidCount)

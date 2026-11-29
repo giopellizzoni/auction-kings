@@ -40,5 +40,10 @@ internal sealed class BidConfiguration : IEntityTypeConfiguration<Bid>
         builder
             .HasIndex(x => new { x.AuctionId, x.BidderId })
             .HasDatabaseName("ix_bids_auction_id_bidder_id");
+
+        // Commands load an auction with its open bids only.
+        builder
+            .HasIndex(x => new { x.AuctionId, x.Status })
+            .HasDatabaseName("ix_bids_auction_id_status");
     }
 }

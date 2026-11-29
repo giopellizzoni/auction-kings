@@ -2,6 +2,7 @@ using AuctionKings.Application;
 using AuctionKings.Application.Abstractions;
 using AuctionKings.Application.Auctions.Commands.PlaceBid;
 using AuctionKings.Domain.Aggregates;
+using AuctionKings.Domain.Enums;
 using AuctionKings.Domain.ValueObjects;
 using AuctionKings.Infrastructure.Persistence;
 using AuctionKings.Infrastructure.Repositories;
@@ -89,6 +90,45 @@ public sealed class PlaceBidConcurrencyTests
         Assert.True(result1.IsSuccess, result1.IsFailure ? result1.Error.Message : null);
         Assert.True(result2.IsSuccess, result2.IsFailure ? result2.Error.Message : null);
         Assert.True(result3.IsSuccess, result3.IsFailure ? result3.Error.Message : null);
+    }
+
+    [Fact]
+    public async Task PlaceBid_OnAuctionWithManyBids_SucceedsAndOutbidsTheCurrentWinner()
+    {
+        const int existingBids = 200;
+        var auctionId = await SeedActiveAuctionAsync(startingPrice: 100m);
+        Guid previousWinnerId;
+        decimal currentPrice;
+        await using (var context = _fixture.CreateDbContext())
+        {
+            var repository = new AuctionRepository(context);
+            var auction = await repository.GetByIdAsync(auctionId);
+            Assert.NotNull(auction);
+            for (var i = 0; i < existingBids; i++)
+            {
+                var minimum = BidIncrement.GetMinimumBid(auction.CurrentPrice);
+                Assert.True(auction.PlaceBid(Guid.NewGuid(), minimum, DateTime.UtcNow).IsSuccess);
+            }
+
+            await repository.UpdateAsync(auction);
+            await context.SaveChangesAsync();
+            previousWinnerId = auction.Bids.Single(b => b.Status == BidStatus.Winning).Id;
+            currentPrice = auction.CurrentPrice.Amount;
+        }
+
+        var sp = BuildServiceProvider();
+        await using var scope = sp.CreateAsyncScope();
+        var result = await scope.ServiceProvider.GetRequiredService<ISender>().Send(
+            new PlaceBidCommand(auctionId, Guid.NewGuid(), currentPrice + 1000m, "USD", Guid.NewGuid().ToString())
+        );
+
+        Assert.True(result.IsSuccess, result.IsFailure ? result.Error.Message : null);
+        await using var readContext = _fixture.CreateDbContext();
+        var bids = await readContext.Bids.AsNoTracking().Where(b => b.AuctionId == auctionId).ToListAsync();
+        Assert.Equal(existingBids + 1, bids.Count);
+        Assert.Equal(result.Value, Assert.Single(bids, b => b.Status == BidStatus.Winning).Id);
+        Assert.Equal(BidStatus.Outbid, bids.Single(b => b.Id == previousWinnerId).Status);
+        Assert.Equal(existingBids, bids.Count(b => b.Status == BidStatus.Outbid));
     }
 
     private async Task<Guid> SeedActiveAuctionAsync(decimal startingPrice)
