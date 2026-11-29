@@ -18,7 +18,7 @@ namespace AuctionKings.Infrastructure.Persistence.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.4")
+                .HasAnnotation("ProductVersion", "10.0.15")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -162,6 +162,9 @@ namespace AuctionKings.Infrastructure.Persistence.Migrations
                     b.HasIndex("AuctionId", "BidderId")
                         .HasDatabaseName("ix_bids_auction_id_bidder_id");
 
+                    b.HasIndex("AuctionId", "Status")
+                        .HasDatabaseName("ix_bids_auction_id_status");
+
                     b.ToTable("bids", (string)null);
                 });
 
@@ -172,16 +175,6 @@ namespace AuctionKings.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(500)")
                         .HasColumnName("key");
 
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)")
-                        .HasColumnName("status");
-
-                    b.Property<string>("Response")
-                        .HasColumnType("text")
-                        .HasColumnName("response");
-
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
@@ -189,6 +182,16 @@ namespace AuctionKings.Infrastructure.Persistence.Migrations
                     b.Property<DateTime>("ExpiresAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("expires_at");
+
+                    b.Property<string>("Response")
+                        .HasColumnType("text")
+                        .HasColumnName("response");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("status");
 
                     b.HasKey("Key")
                         .HasName("pk_idempotency_keys");
@@ -217,6 +220,10 @@ namespace AuctionKings.Infrastructure.Persistence.Migrations
                         .HasDefaultValue(false)
                         .HasColumnName("failed");
 
+                    b.Property<DateTime?>("NextAttemptAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_attempt_at");
+
                     b.Property<DateTime>("OccurredOn")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("occurred_on");
@@ -240,7 +247,7 @@ namespace AuctionKings.Infrastructure.Persistence.Migrations
                     b.HasKey("Id")
                         .HasName("pk_outbox_messages");
 
-                    b.HasIndex("ProcessedAt")
+                    b.HasIndex("OccurredOn", "NextAttemptAt")
                         .HasDatabaseName("ix_outbox_messages_unprocessed")
                         .HasFilter("processed_at IS NULL AND failed = false");
 

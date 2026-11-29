@@ -24,6 +24,12 @@ public sealed class Auction : AggregateRoot
     public Guid? WinnerId { get; private set; }
     public int Version { get; private set; }
 
+    /// <summary>
+    /// The bids held by this instance. An auction loaded to run a command holds only the open ones
+    /// (<see cref="BidStatus.Winning"/>/<see cref="BidStatus.Active"/>) plus those placed on it since, which is all
+    /// the rules here need: never use <c>Bids.Count</c> as the auction's number of bids, and do not write a rule that
+    /// depends on closed bids without changing what the repository loads.
+    /// </summary>
     public IReadOnlyList<Bid> Bids => _bids.AsReadOnly();
 
     private Auction() : base(Guid.NewGuid()) { }
@@ -165,6 +171,26 @@ public sealed class Auction : AggregateRoot
         return Result.Success(bid);
     }
 
+    /// <summary>
+    /// Automatic close: only an Active auction whose <see cref="EndTime"/> has been reached. A bid placed near the
+    /// end extends <see cref="EndTime"/> (anti-sniping), so a caller that saw the auction as expired may be too early.
+    /// </summary>
+    public Result CloseExpired(DateTime now)
+    {
+        if (Status != AuctionStatus.Active)
+        {
+            return Result.Failure(DomainErrors.Auction.NotActive);
+        }
+
+        if (now < EndTime)
+        {
+            return Result.Failure(DomainErrors.Auction.NotYetEnded);
+        }
+
+        return Close(now);
+    }
+
+    /// <summary>Closes the auction regardless of <see cref="EndTime"/> (administrative close).</summary>
     public Result Close(DateTime now)
     {
         if (Status == AuctionStatus.Closed)

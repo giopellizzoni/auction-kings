@@ -23,8 +23,11 @@ internal sealed class OutboxMessageConfiguration : IEntityTypeConfiguration<Outb
 
         builder.Property(x => x.Failed).HasDefaultValue(false).IsRequired();
 
+        builder.Property(x => x.NextAttemptAt);
+
+        // Pending rows only, in the order FetchPendingAsync reads them, with the column it filters on.
         builder
-            .HasIndex(x => x.ProcessedAt)
+            .HasIndex(x => new { x.OccurredOn, x.NextAttemptAt })
             .HasFilter("processed_at IS NULL AND failed = false")
             .HasDatabaseName("ix_outbox_messages_unprocessed");
     }

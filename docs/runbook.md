@@ -440,7 +440,7 @@ The API reconnects automatically via StackExchange.Redis retry policy.
    ```bash
    docker exec -it infra-postgres \
      psql -U dev -d AuctionKingsDB \
-     -c "SELECT id, type, retry_count, failed FROM outbox_messages WHERE failed = true ORDER BY occurred_on DESC LIMIT 10;"
+     -c "SELECT id, type, retry_count, next_attempt_at, failed FROM outbox_messages WHERE processed_at IS NULL AND retry_count > 0 ORDER BY occurred_on DESC LIMIT 10;"
    ```
 
 **Resolution for failed messages:** Reset them for re-processing:
@@ -448,7 +448,7 @@ The API reconnects automatically via StackExchange.Redis retry policy.
 ```bash
 docker exec -it infra-postgres \
   psql -U dev -d AuctionKingsDB \
-  -c "UPDATE outbox_messages SET failed = false, retry_count = 0 WHERE id = '<message-id>';"
+  -c "UPDATE outbox_messages SET failed = false, retry_count = 0, next_attempt_at = NULL WHERE id = '<message-id>';"
 ```
 
 **Note:** the outbox health check counts only messages that are still unprocessed after 5 minutes;
@@ -482,7 +482,8 @@ Both are real, both return `409`, but they mean different things and have differ
 1. **`Auction.ConcurrencyConflict`** — optimistic concurrency exhausted its 3 retries in
    `PlaceBidCommandHandler`. Body: `{"code":"Auction.ConcurrencyConflict","message":"The bid
    could not be placed due to a concurrent update. Please try again."}`. Legitimate under real
-   concurrent writers to the same auction; the client should retry.
+   concurrent writers to the same auction; the client should retry. This response is not stored,
+   so retrying with the **same** `X-Request-Id` places the bid again.
 
 2. **Duplicate `X-Request-Id` while the first request is still running** — the key
    (`{userId}:{auctionId}:{X-Request-Id}`) is reserved in `idempotency_keys` but not completed yet.

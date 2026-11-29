@@ -46,6 +46,7 @@ internal sealed class OutboxRepository : IOutboxRepository
                 """
                 SELECT * FROM outbox_messages
                 WHERE processed_at IS NULL AND failed = false
+                    AND (next_attempt_at IS NULL OR next_attempt_at <= now())
                 ORDER BY occurred_on
                 LIMIT {0}
                 FOR UPDATE SKIP LOCKED

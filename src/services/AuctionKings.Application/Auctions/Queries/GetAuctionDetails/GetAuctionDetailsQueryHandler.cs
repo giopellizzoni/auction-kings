@@ -2,7 +2,6 @@ using AuctionKings.Application.Abstractions;
 using AuctionKings.Application.DTOs;
 using AuctionKings.Domain.Errors;
 using AuctionKings.Shared.Common;
-using Mapster;
 using MediatR;
 
 namespace AuctionKings.Application.Auctions.Queries.GetAuctionDetails;
@@ -33,11 +32,7 @@ public sealed class GetAuctionDetailsQueryHandler
         var dto = await _cacheService.GetOrSetIfFoundAsync(
             CacheScopes.Auction(request.AuctionId),
             cacheKey,
-            async ct =>
-            {
-                var auction = await _auctionRepository.GetByIdAsync(request.AuctionId, ct);
-                return auction?.Adapt<AuctionDetailDto>();
-            },
+            ct => _auctionRepository.GetDetailsAsync(request.AuctionId, ct),
             CacheExpiry,
             cancellationToken);
 

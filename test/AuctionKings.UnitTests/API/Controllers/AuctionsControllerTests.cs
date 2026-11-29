@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using AuctionKings.API.Controllers;
+using AuctionKings.Application.Auctions.Commands.CloseAuction;
 using AuctionKings.Application.Auctions.Commands.CreateAuction;
 using AuctionKings.Application.Auctions.Queries.GetActiveAuctions;
 using AuctionKings.Application.Auctions.Queries.GetAuctionDetails;
@@ -35,6 +36,22 @@ public sealed class AuctionsControllerTests
                 HttpContext = new DefaultHttpContext { User = claims },
             },
         };
+    }
+
+    [Fact]
+    public async Task AuctionsController_CloseAuction_ShouldForceTheClose()
+    {
+        var auctionId = Guid.NewGuid();
+        _sender
+            .Send(Arg.Any<CloseAuctionCommand>(), Arg.Any<CancellationToken>())
+            .Returns(Result.Success());
+
+        var actionResult = await _controller.CloseAuction(auctionId, CancellationToken.None);
+
+        Assert.IsType<NoContentResult>(actionResult);
+        await _sender.Received(1).Send(
+            Arg.Is<CloseAuctionCommand>(c => c.AuctionId == auctionId && c.Force),
+            Arg.Any<CancellationToken>());
     }
 
     [Fact]

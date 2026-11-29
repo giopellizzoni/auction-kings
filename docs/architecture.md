@@ -165,7 +165,7 @@ All use-cases flow through MediatR. Commands mutate state; queries are read-only
 | `CreateAuctionCommand` | Create and persist a new auction |
 | `PlaceBidCommand` | Validate and record a bid; raises `BidPlacedEvent` |
 | `ActivateAuctionCommand` | Activate a due `Pending` auction; cancels one that ended without being activated (returns an `ActivationOutcome`) |
-| `CloseAuctionCommand` | Transition auction to `Closed`; raises `AuctionClosedEvent` |
+| `CloseAuctionCommand` | Transition auction to `Closed`; raises `AuctionClosedEvent`. The close worker (`Force = false`) only closes auctions whose `EndTime` was reached, so an anti-sniping extension is respected; the admin endpoint (`Force = true`) closes at any time |
 
 ### Queries
 
@@ -215,7 +215,7 @@ OutboxProcessor (every 1 s by default)
 
 **Order matters.** SQS is published first and the in-process handlers run afterwards. The processor retries the whole message when any step throws; handlers (for example `NotifySellerOnAuctionCancelled`) are best-effort side effects, so running them before a failing SQS publish would repeat them on every retry. Handlers should therefore swallow and log their own failures. Domain events are not MediatR notifications (Domain has no MediatR reference), hence the `DomainEventNotification<TEvent>` adapter in the Application layer.
 
-**Retry policy:** `MaxRetries` (default 3) attempts per message; the row keeps `RetryCount` and is then marked `Failed`. Defaults are batch size 20 and a 1 s poll, bound from the `Outbox` section (`OutboxOptions.SectionName`); the worker's `appsettings.json` sets the same values explicitly. SKIP LOCKED makes concurrent processing safe across multiple worker replicas. A circuit breaker for a failing SQS is not implemented (ADR-003).
+**Retry policy:** `MaxRetries` (default 10) attempts per message with exponential backoff: after the n-th failure the row is not fetched again before `next_attempt_at` = now + min(2^n s, 5 min), about 13 minutes in total. The row keeps `RetryCount` and is then marked `Failed`. Defaults are batch size 20 and a 1 s poll, bound from the `Outbox` section (`OutboxOptions.SectionName`); the worker's `appsettings.json` sets the same values explicitly. SKIP LOCKED makes concurrent processing safe across multiple worker replicas. A circuit breaker for a failing SQS is not implemented (ADR-003).
 
 ---
 
@@ -225,7 +225,7 @@ OutboxProcessor (every 1 s by default)
 
 | Hub | Purpose |
 |---|---|
-| `AuctionHub` | Per-auction groups (`auction-{id}`): `BidPlaced`, `AuctionClosed`; `AuctionExtended` is wired (`NotifyAuctionExtendedAsync`, relay kind) but nothing sends it yet — `PlaceBidCommandHandler` does not push anti-sniping extensions and `AuctionExtendedEvent` has no handler, so clients see a new `EndTime` only after `RequestStateSync`/reload |
+| `AuctionHub` | Per-auction groups (`auction-{id}`): `BidPlaced`, `AuctionClosed`, `AuctionExtended` (sent by `PlaceBidCommandHandler` after the commit when anti-sniping moved `EndTime`) |
 | `NotificationHub` | Per-user group (`user-{userId}`): notices addressed to one user, for example `AuctionCancelled` to the seller |
 
 Bidder identities are never pushed: `BidPlaced` carries the auction id, bid id, amount and currency only (ADR-005).
@@ -286,6 +286,7 @@ PostgreSQL's `xmin` was the original choice (ADR-001) but is not used: Npgsql 10
 
 1. Redis cache (fast path, 24 h TTL): a stored response is replayed with no side effects.
 2. Atomic reservation of the key in the PostgreSQL `IdempotencyStore` (survives cache eviction). A completed duplicate replays the stored response; a duplicate whose first request is still in flight raises `DuplicateCommandException` (HTTP 409).
+3. Every returned response is stored, business-rule failures (such as `Auction.BidTooLow`) included. The exceptions are a thrown exception and `Auction.ConcurrencyConflict`, which is transient: both release the key, so a retry with the same `X-Request-Id` runs again.
 
 ### JWT Authentication (current)
 

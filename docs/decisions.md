@@ -50,7 +50,7 @@ Use the Transactional Outbox Pattern:
 
 1. Domain events are serialized and saved to the `outbox_messages` table **inside the same database transaction** as the aggregate change.
 2. `OutboxProcessor` (background worker) polls the table with `SELECT ... FOR UPDATE SKIP LOCKED`, processes each message, and marks it `processed_at = now()`.
-3. If processing fails, `retry_count` is incremented. After `MaxRetries` (default: 3), the message is marked `failed = true` and alerts via structured log.
+3. If processing fails, `retry_count` is incremented and `next_attempt_at` is set to now + min(2^`retry_count` s, 5 min); the message is not fetched before that time. After `MaxRetries` (default: 10), the message is marked `failed = true` and alerts via structured log.
 
 ### Why Outbox over direct publish
 
@@ -60,6 +60,8 @@ Use the Transactional Outbox Pattern:
 
 ### Limitations
 
+- **Ordering**: a message that is backing off does not hold back newer ones, so consumers must not rely on events arriving in `occurred_on` order.
+- **Bounded retry window**: with the default limits a message survives an outage of about 13 minutes; longer ones still end in `failed = true` and need a manual reset (runbook).
 - **Eventual consistency**: SQS consumers and in-process event handlers see events up to one outbox polling interval late (default 1 s, `Outbox:PollingIntervalSeconds`). SignalR pushes for `BidPlaced` and `AuctionClosed` do not wait for the outbox: the command handlers send them right after the commit (ADR-011 covers the worker path).
 - **At-least-once, not exactly-once**: consumers must be idempotent. The `X-Request-Id` idempotency key on the bid endpoint prevents duplicate bids, but downstream SQS consumers must handle re-delivery.
 - **Stuck message risk**: if the database is healthy but SQS/SignalR is down, messages accumulate. The `OutboxHealthCheck` reports `Degraded` when messages are stuck > 5 minutes.
@@ -74,7 +76,8 @@ Use the Transactional Outbox Pattern:
 | Rate limit (bids per user) | 10 req / 10 s | Redis sliding window; prevents bid flooding |
 | Outbox batch size | 20 messages | Tunable via `Outbox:BatchSize` |
 | Outbox polling interval | 1 s | Tunable via `Outbox:PollingIntervalSeconds` |
-| Outbox max retries | 3 | After 3 failures, message is marked `failed` |
+| Outbox max retries | 10 | Tunable via `Outbox:MaxRetries`; then the message is marked `failed` |
+| Outbox retry backoff | 2^n s, max 5 min | About 13 minutes between the first and the last attempt |
 | JWT expiry | 60 min | Configurable via `Jwt:ExpiresInMinutes` |
 | SignalR backplane | Redis | Required for multi-instance deployments |
 

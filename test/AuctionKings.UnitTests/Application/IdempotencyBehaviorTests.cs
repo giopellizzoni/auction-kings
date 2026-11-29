@@ -2,6 +2,7 @@ using System.Text.Json;
 using AuctionKings.Application.Abstractions;
 using AuctionKings.Application.Behaviors;
 using AuctionKings.Application.Exceptions;
+using AuctionKings.Domain.Errors;
 using AuctionKings.Shared.Common;
 using MediatR;
 using NSubstitute;
@@ -145,6 +146,47 @@ public sealed class IdempotencyBehaviorTests
 
         Assert.True(replayed.IsFailure);
         Assert.Equal(error, replayed.Error);
+    }
+
+    [Fact]
+    public async Task IdempotencyBehavior_ConcurrencyConflict_ShouldReleaseTheKeySoTheSameRequestCanRunAgain()
+    {
+        var behavior = new IdempotencyBehavior<IdempotentResultCommand, Result<Guid>>(_idempotencyService);
+        _idempotencyService.GetCachedResponseAsync("key-conflict", Arg.Any<CancellationToken>())
+            .Returns((string?)null);
+        _idempotencyService.TryReserveAsync("key-conflict", Arg.Any<CancellationToken>())
+            .Returns(IdempotencyReservation.Reserved);
+        var conflict = Result.Failure<Guid>(DomainErrors.Auction.ConcurrencyConflict);
+
+        var response = await behavior.Handle(
+            new IdempotentResultCommand("key-conflict"),
+            _ => Task.FromResult(conflict),
+            CancellationToken.None);
+
+        Assert.Same(conflict, response);
+        await _idempotencyService.Received(1).ReleaseAsync("key-conflict", CancellationToken.None);
+        await _idempotencyService.DidNotReceive()
+            .CompleteAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task IdempotencyBehavior_BusinessRuleFailure_ShouldBeStoredAndKeepTheKey()
+    {
+        var behavior = new IdempotencyBehavior<IdempotentResultCommand, Result<Guid>>(_idempotencyService);
+        _idempotencyService.GetCachedResponseAsync("key-too-low", Arg.Any<CancellationToken>())
+            .Returns((string?)null);
+        _idempotencyService.TryReserveAsync("key-too-low", Arg.Any<CancellationToken>())
+            .Returns(IdempotencyReservation.Reserved);
+
+        await behavior.Handle(
+            new IdempotentResultCommand("key-too-low"),
+            _ => Task.FromResult(Result.Failure<Guid>(DomainErrors.Auction.BidTooLow)),
+            CancellationToken.None);
+
+        await _idempotencyService.Received(1)
+            .CompleteAsync("key-too-low", Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await _idempotencyService.DidNotReceive()
+            .ReleaseAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
     private async Task<Result<Guid>> StoreThenReplayAsync(

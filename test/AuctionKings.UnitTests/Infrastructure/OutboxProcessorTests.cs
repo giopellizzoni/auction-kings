@@ -152,6 +152,7 @@ public sealed class OutboxProcessorTests : IDisposable
         await _processor.ProcessBatchAsync(CancellationToken.None);
 
         Assert.Equal(1, message.RetryCount);
+        Assert.Equal(FixedNow.AddSeconds(2), message.NextAttemptAt);
         Assert.False(message.Failed);
         Assert.Null(message.ProcessedAt);
         await _repository.Received(1).SaveAsync(Arg.Any<CancellationToken>());
