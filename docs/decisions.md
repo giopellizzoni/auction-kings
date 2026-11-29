@@ -118,7 +118,8 @@ different origin via CloudFront) will need anyway.
   `negotiate` is still blocked by CORS and hub access still requires a valid JWT.
 - Once origins are configured, browser WebSocket connections from any unlisted origin — including the API's
   own origin — get `403`. The API serves no browser UI that uses the hubs today.
-- Staging Terraform does not set origins yet; add a `cors.allowed_origins` input when the frontend lands.
+- Staging Terraform does not set origins yet; add a `cors.allowed_origins` input when the frontend lands. Staging
+  serves HTTPS (ADR-013), so a frontend on HTTPS only needs its origin listed.
 
 ---
 
@@ -331,3 +332,31 @@ Approximate us-east-1 list prices:
 - Each task has a public IP address, so the security group is the only thing between it and the internet: one over-permissive ingress rule would expose the task directly.
 - The private subnets have no outbound access. A future resource there that needs the internet or an AWS API needs a NAT Gateway or VPC endpoints.
 - This is a staging trade-off. For production, evaluate private subnets with a NAT Gateway or VPC endpoints again.
+
+---
+
+## ADR-013: HTTPS on Staging with ACM
+
+### Context
+
+Staging served plain HTTP. Cognito access tokens (in the header, and in the `access_token` query parameter of SignalR) and the `/dev/token` key crossed the internet in clear text, and a frontend served over HTTPS cannot call an HTTP API (mixed content). The project owner's domain, `pellizzonicode.com`, already has its DNS in a Route 53 hosted zone of the same AWS account.
+
+### Decision
+
+- **The API answers at `https://staging-api.pellizzonicode.com`.** One label below the apex, so a future `*.pellizzonicode.com` wildcard would cover it.
+- **Terraform owns the certificate and the records, not the zone.** It requests an ACM certificate for that name on each provisioning, validates it through a DNS record and creates an alias A record to the ALB. Certificates already in the account are neither used nor managed.
+- **The ALB terminates TLS** on 443 with `ELBSecurityPolicy-TLS13-1-2-2021-06`. Port 80 only answers with a 301 to HTTPS.
+- **The zone is referenced by id (`dns.zone_id`), with no data source.** `terraform import` reads data sources, and the deploy-role re-adoption in `infra-staging.yml` runs before the role has any Route 53 permission, so a zone lookup would block the first provisioning. For the same import step, the validation record uses `one()` instead of a `for_each` over a certificate that does not exist yet.
+- **The deploy role gets a `tls-dns` inline policy**, applied by the bootstrap step of `infra-staging.yml` before the plan. It can write records in that zone only, and delete only certificates tagged `Project=auction-kings`.
+
+### Cost
+
+About nothing extra: public ACM certificates are free, the hosted zone already exists and is already paid for, and alias queries to a load balancer are not charged.
+
+### Limitations
+
+- Traffic between the ALB and the API tasks is plain HTTP inside the VPC.
+- The API does not read `X-Forwarded-Proto`, so absolute URLs it builds (the `Location` header of a `201`) start with `http://`; following one goes through the redirect.
+- The first provisioning can fail while IAM propagates the new permissions; running it again is enough.
+- The deploy role's inline policies now take about 9,500 of the 10,240 characters IAM allows per role. A further large permission needs a managed policy.
+- The hostname is repeated in `deploy-staging.yml`, which only prints it.

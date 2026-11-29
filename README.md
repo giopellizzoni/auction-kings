@@ -204,6 +204,7 @@ The same requests (with a token pasted in) are in
 
 ### Staging
 
+The API answers at `https://staging-api.pellizzonicode.com` (the `alb_url` output; plain HTTP redirects there).
 Terraform creates a real user pool (`infra/terraform/staging/cognito*.tf`), and the API task is configured
 with its id. Use the same commands without `--endpoint-url`, with your AWS credentials:
 

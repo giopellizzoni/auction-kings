@@ -26,6 +26,15 @@ variable "vpc" {
   })
 }
 
+variable "dns" {
+  description = "Public DNS of the API: id of the existing Route 53 hosted zone (not managed here) and the API's hostname in it."
+  type = object({
+    zone_id      = string
+    api_hostname = string
+  })
+  nullable = false
+}
+
 variable "rds" {
   description = "RDS PostgreSQL configuration."
   type = object({

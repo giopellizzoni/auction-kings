@@ -129,7 +129,8 @@ resource "aws_ecs_service" "api" {
     ignore_changes = [task_definition]
   }
 
-  depends_on = [aws_lb_listener.http]
+  # The target group must be attached to the load balancer before the service registers in it.
+  depends_on = [aws_lb_listener.https]
 
   tags = merge(local.common_tags, {
     Name = "${local.name_prefix}-api-service"

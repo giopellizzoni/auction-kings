@@ -221,6 +221,78 @@ resource "aws_iam_role_policy" "github_actions_alb" {
   })
 }
 
+# -- TLS certificate and DNS records of the API (ACM, Route 53, listener certificates) --
+
+resource "aws_iam_role_policy" "github_actions_tls" {
+  name = "tls-dns"
+  role = aws_iam_role.github_actions_deploy.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        # Neither action supports resource-level permissions.
+        Sid      = "CertificateRequestAndList"
+        Effect   = "Allow"
+        Action   = ["acm:RequestCertificate", "acm:ListCertificates"]
+        Resource = "*"
+      },
+      {
+        Sid    = "CertificateManage"
+        Effect = "Allow"
+        Action = [
+          "acm:DescribeCertificate",
+          "acm:AddTagsToCertificate", "acm:ListTagsForCertificate", "acm:RemoveTagsFromCertificate",
+        ]
+        Resource = "arn:aws:acm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:certificate/*"
+      },
+      {
+        # Only certificates carrying this project's tag (the provider's default_tags), so the teardown cannot
+        # delete another certificate of the account.
+        Sid      = "CertificateDeleteOwn"
+        Effect   = "Allow"
+        Action   = "acm:DeleteCertificate"
+        Resource = "arn:aws:acm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:certificate/*"
+        Condition = {
+          StringEquals = { "aws:ResourceTag/Project" = "auction-kings" }
+        }
+      },
+      {
+        Sid      = "DnsList"
+        Effect   = "Allow"
+        Action   = ["route53:ListHostedZones", "route53:ListHostedZonesByName"]
+        Resource = "*"
+      },
+      {
+        # Records can be written in this zone only. The id comes from a variable so that this policy depends on
+        # nothing that needs the permissions it grants.
+        Sid    = "DnsZone"
+        Effect = "Allow"
+        Action = [
+          "route53:GetHostedZone", "route53:ListResourceRecordSets", "route53:ListTagsForResource",
+          "route53:ChangeResourceRecordSets",
+        ]
+        Resource = "arn:aws:route53:::hostedzone/${var.dns.zone_id}"
+      },
+      {
+        Sid      = "DnsChangeStatus"
+        Effect   = "Allow"
+        Action   = "route53:GetChange"
+        Resource = "arn:aws:route53:::change/*"
+      },
+      {
+        Sid    = "ListenerCertificates"
+        Effect = "Allow"
+        Action = [
+          "elasticloadbalancing:DescribeListenerCertificates",
+          "elasticloadbalancing:AddListenerCertificates", "elasticloadbalancing:RemoveListenerCertificates",
+        ]
+        Resource = "*"
+      }
+    ]
+  })
+}
+
 # -- ECS (deploy + Terraform provisioning) --
 
 resource "aws_iam_role_policy" "github_actions_deploy" {

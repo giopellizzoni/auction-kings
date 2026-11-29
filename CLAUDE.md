@@ -76,7 +76,8 @@ Clean Architecture: `API → Application → Domain ← Infrastructure`
 | Service             | Purpose                                                                   |
 | ------------------- | ------------------------------------------------------------------------- |
 | VPC                 | Isolated network with public/private subnets                              |
-| ALB                 | Public HTTP :80 entry point                                               |
+| ALB                 | Public entry point: HTTPS :443; HTTP :80 only redirects to it             |
+| ACM + Route 53      | Certificate and DNS records of `staging-api.pellizzonicode.com` (ADR-013); the hosted zone itself is not managed |
 | ECS Fargate         | API + Background Workers (0.25 vCPU / 512 MB each)                        |
 | GHCR (GitHub)       | Docker image registry for API and Worker (not ECR; pushed by `docker-publish.yml`) |
 | RDS PostgreSQL 16   | Primary database — `db.t4g.micro`, private subnet, encrypted              |

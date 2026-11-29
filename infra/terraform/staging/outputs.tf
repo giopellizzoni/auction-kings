@@ -4,8 +4,13 @@ output "alb_dns_name" {
 }
 
 output "alb_url" {
-  description = "Full HTTP URL for the API."
-  value       = "http://${aws_lb.api.dns_name}"
+  description = "HTTPS URL of the API."
+  value       = "https://${var.dns.api_hostname}"
+}
+
+output "api_hostname" {
+  description = "Public hostname of the API (alias of the load balancer; the certificate covers this name only)."
+  value       = var.dns.api_hostname
 }
 
 output "ecs_cluster_name" {

@@ -22,6 +22,7 @@ declare -A POLICIES=(
   [github_actions_tf_state]="terraform-state"
   [github_actions_networking]="vpc-networking"
   [github_actions_alb]="load-balancer"
+  [github_actions_tls]="tls-dns"
   [github_actions_deploy]="ecs-deploy"
   [github_actions_rds]="rds"
   [github_actions_elasticache]="elasticache"
