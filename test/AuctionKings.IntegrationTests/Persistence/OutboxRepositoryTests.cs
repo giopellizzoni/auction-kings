@@ -17,7 +17,7 @@ public sealed class OutboxRepositoryTests
 
     public OutboxRepositoryTests(PostgreSqlFixture fixture) => _fixture = fixture;
 
-    private async Task<Guid> InsertPendingMessageAsync()
+    private async Task<Guid> InsertPendingMessageAsync(DateTime? failedAt = null)
     {
         var domainEvent = new AuctionCreatedEvent(
             Guid.NewGuid(),
@@ -28,12 +28,39 @@ public sealed class OutboxRepositoryTests
             DateTime.UtcNow.AddDays(1)
         );
         var message = OutboxMessage.Create(domainEvent);
+        if (failedAt is not null)
+        {
+            message.RegisterFailure(failedAt.Value);
+        }
 
         await using var context = _fixture.CreateDbContext();
         context.OutboxMessages.Add(message);
         await context.SaveChangesAsync();
 
         return message.Id;
+    }
+
+    [Fact]
+    public async Task FetchPending_ShouldSkipMessagesStillBackingOff()
+    {
+        var neverFailedId = await InsertPendingMessageAsync();
+        var dueAgainId = await InsertPendingMessageAsync(failedAt: DateTime.UtcNow.AddHours(-1));
+        var backingOffId = await InsertPendingMessageAsync(failedAt: DateTime.UtcNow.AddHours(1));
+
+        await using var context = _fixture.CreateRetryingDbContext();
+        var repository = new OutboxRepository(context);
+
+        await repository.ExecuteInTransactionAsync(
+            async token =>
+            {
+                var batch = await repository.FetchPendingAsync(BatchSize, token);
+
+                Assert.Contains(batch, m => m.Id == neverFailedId);
+                Assert.Contains(batch, m => m.Id == dueAgainId);
+                Assert.DoesNotContain(batch, m => m.Id == backingOffId);
+            },
+            CancellationToken.None
+        );
     }
 
     [Fact]

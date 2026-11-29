@@ -220,6 +220,10 @@ namespace AuctionKings.Infrastructure.Persistence.Migrations
                         .HasDefaultValue(false)
                         .HasColumnName("failed");
 
+                    b.Property<DateTime?>("NextAttemptAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_attempt_at");
+
                     b.Property<DateTime>("OccurredOn")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("occurred_on");
@@ -243,7 +247,7 @@ namespace AuctionKings.Infrastructure.Persistence.Migrations
                     b.HasKey("Id")
                         .HasName("pk_outbox_messages");
 
-                    b.HasIndex("ProcessedAt")
+                    b.HasIndex("OccurredOn", "NextAttemptAt")
                         .HasDatabaseName("ix_outbox_messages_unprocessed")
                         .HasFilter("processed_at IS NULL AND failed = false");
 

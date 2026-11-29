@@ -125,7 +125,7 @@ public sealed partial class OutboxProcessor : BackgroundService
         }
         catch (Exception ex)
         {
-            message.IncrementRetry();
+            message.RegisterFailure(_dateTimeProvider.UtcNow);
 
             LogProcessFailed(_logger, ex, message.Id, message.RetryCount);
 

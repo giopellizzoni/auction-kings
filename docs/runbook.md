@@ -440,7 +440,7 @@ The API reconnects automatically via StackExchange.Redis retry policy.
    ```bash
    docker exec -it infra-postgres \
      psql -U dev -d AuctionKingsDB \
-     -c "SELECT id, type, retry_count, failed FROM outbox_messages WHERE failed = true ORDER BY occurred_on DESC LIMIT 10;"
+     -c "SELECT id, type, retry_count, next_attempt_at, failed FROM outbox_messages WHERE processed_at IS NULL AND retry_count > 0 ORDER BY occurred_on DESC LIMIT 10;"
    ```
 
 **Resolution for failed messages:** Reset them for re-processing:
@@ -448,7 +448,7 @@ The API reconnects automatically via StackExchange.Redis retry policy.
 ```bash
 docker exec -it infra-postgres \
   psql -U dev -d AuctionKingsDB \
-  -c "UPDATE outbox_messages SET failed = false, retry_count = 0 WHERE id = '<message-id>';"
+  -c "UPDATE outbox_messages SET failed = false, retry_count = 0, next_attempt_at = NULL WHERE id = '<message-id>';"
 ```
 
 **Note:** the outbox health check counts only messages that are still unprocessed after 5 minutes;
