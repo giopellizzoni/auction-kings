@@ -44,7 +44,6 @@ resource "aws_ecs_task_definition" "api" {
       environment = [
         { name = "ASPNETCORE_ENVIRONMENT", value = "Staging" },
         { name = "ASPNETCORE_URLS", value = "http://+:8080" },
-        { name = "Features__EnableDevTokenEndpoint", value = "true" },
         # Apply pending EF Core migrations on startup (EF takes a DB lock, so concurrent tasks are safe).
         { name = "Database__MigrateOnStartup", value = "true" },
         { name = "ConnectionStrings__DefaultConnection", value = local.db_connection_string },
@@ -52,7 +51,8 @@ resource "aws_ecs_task_definition" "api" {
         { name = "Jwt__Issuer", value = var.jwt.issuer },
         { name = "Jwt__Audience", value = var.jwt.audience },
         { name = "Jwt__ExpiresInMinutes", value = tostring(var.jwt.expires_in_minutes) },
-        # Cognito is the identity provider; the Jwt__* values only serve the key-protected /dev/token.
+        # Cognito is the identity provider. The Jwt__* values stay because JwtOptionsValidator requires them in every
+        # environment; /dev/token is not enabled here (ADR-013).
         { name = "Cognito__Region", value = var.aws_region },
         { name = "Cognito__UserPoolId", value = aws_cognito_user_pool.users.id },
         { name = "Cognito__ClientIds__0", value = aws_cognito_user_pool_client.api.id },
@@ -63,8 +63,6 @@ resource "aws_ecs_task_definition" "api" {
       # Secrets injected at task start by the execution role — never appear in plain-text env vars in the console.
       secrets = [
         { name = "Jwt__Secret", valueFrom = aws_secretsmanager_secret.jwt_secret.arn },
-        # Required while Features__EnableDevTokenEndpoint is true: callers of /dev/token must send it.
-        { name = "Features__DevTokenKey", valueFrom = aws_secretsmanager_secret.dev_token_key.arn },
         # Created empty by Terraform; the value is set out of band (docs/runbook.md section 7).
         # The task fails to start until the secret has a value.
         { name = "MediatR__License", valueFrom = aws_secretsmanager_secret.mediatr_license.arn },

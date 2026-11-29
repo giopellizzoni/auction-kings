@@ -169,7 +169,8 @@ The key was public the moment it was committed and remains in git history, so it
 - The placeholder stays in git history. It was never a real secret, but any environment that ever ran with it must be treated as compromised and re-keyed.
 - Developers must re-run `./scripts/setup-local-env.sh` once after pulling this change; until then the API refuses to start, with a message that says so.
 - The validator checks length and the known placeholder, not entropy. A short guessable value that is 32+ bytes would pass.
-- Staging enables `Features:EnableDevTokenEndpoint` for demos, and the endpoint mints tokens signed with the real staging secret for any role. Since then it is gated by `Features:DevTokenKey`: outside Development the API refuses to start with the endpoint on and no key (`DevTokenOptionsValidator`), and callers must send the key in `X-Dev-Token-Key` (compared in constant time; every refusal is a 404). Staging gets the key from Secrets Manager (`/auction-kings/staging/dev-token-key`). Anyone holding the key can still mint an `Admin` token, so treat it like the JWT secret.
+- Staging used to enable `Features:EnableDevTokenEndpoint` for demos, and the endpoint mints tokens signed with the real staging secret for any role, `Admin` included. **Resolved:** staging no longer enables it and has no key secret (ADR-013). The key gate stays in the code: outside Development the API refuses to start with the endpoint on and no `Features:DevTokenKey` (`DevTokenOptionsValidator`).
+- Staging still has `Jwt__Secret`, because the validator requires it in every environment, and the API still accepts tokens signed with it. Whoever can read that secret in Secrets Manager can sign such a token for any role.
 
 ---
 
@@ -348,6 +349,7 @@ Staging served plain HTTP. Cognito access tokens (in the header, and in the `acc
 - **The ALB terminates TLS** on 443 with `ELBSecurityPolicy-TLS13-1-2-2021-06`. Port 80 only answers with a 301 to HTTPS.
 - **The zone is referenced by id (`dns.zone_id`), with no data source.** `terraform import` reads data sources, and the deploy-role re-adoption in `infra-staging.yml` runs before the role has any Route 53 permission, so a zone lookup would block the first provisioning. For the same import step, the validation record uses `one()` instead of a `for_each` over a certificate that does not exist yet.
 - **The deploy role gets a `tls-dns` inline policy**, applied by the bootstrap step of `infra-staging.yml` before the plan. It can write records in that zone only, and delete only certificates tagged `Project=auction-kings`.
+- **Staging no longer enables `/dev/token`.** Its key could mint an `Admin` token for anyone who held it, and Cognito is the identity provider: users sign in there, and an `Admin` is added to the group with AWS admin credentials (`docs/runbook.md` §7). The endpoint stays available in Development; the application code is unchanged. The limitation about the JWT secret is in ADR-006.
 
 ### Cost
 

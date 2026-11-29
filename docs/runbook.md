@@ -79,12 +79,11 @@ Notes:
   `.env.local` without touching anything else. Do not add `Jwt__Issuer`/`Jwt__Audience` there;
   they come from `appsettings.Development.json`.
 - `/dev/token` (see §8) works only when `Features:EnableDevTokenEndpoint` is `true` (otherwise
-  404). It is on in `appsettings.Development.json` — so for `dotnet run` and the all-in-one compose
-  file — and in staging. It mints a token for any user ID and role, including `Admin`, so outside
-  Development it also requires `Features:DevTokenKey` (≥ 32 bytes): callers must send it in the
-  `X-Dev-Token-Key` header, and any refusal is a plain 404. The API refuses to start outside
-  Development with the endpoint on and no key. Locally no key is set, so no header is needed;
-  for staging see §7.
+  404). It is on in `appsettings.Development.json` only — so for `dotnet run` and the all-in-one compose
+  file. Staging does not enable it (see §7 for tokens there). It mints a token for any user ID and role,
+  including `Admin`, so any other environment that enables it also needs `Features:DevTokenKey`
+  (≥ 32 bytes), sent in the `X-Dev-Token-Key` header; the API refuses to start outside Development with the
+  endpoint on and no key. Locally no key is set, so no header is needed.
 
 ---
 
@@ -282,20 +281,26 @@ terraform output -raw alb_url
 
 The load balancer's own DNS name (`alb_dns_name`) does not match the certificate, so use the hostname.
 
-**Get a token in staging:** `/dev/token` requires the key Terraform generated into Secrets Manager
-(output `dev_token_key_secretsmanager_secret_name`):
+**Get a token in staging:** staging signs users in through Cognito only; `POST /dev/token` is off there
+(it answers 404). Sign up and confirm an account as in the README ("Staging"), then sign in:
 
 ```bash
-KEY=$(aws secretsmanager get-secret-value --secret-id /auction-kings/staging/dev-token-key \
-  --query SecretString --output text --region us-east-1)
-API=$(cd infra/terraform/staging && terraform output -raw alb_url)
-curl -s -X POST "$API/dev/token" -H "Content-Type: application/json" \
-  -H "X-Dev-Token-Key: $KEY" \
-  -d '{"userId":"00000000-0000-0000-0000-000000000001","role":"Bidder"}' | jq -r .token
+cd infra/terraform/staging
+COGNITO="aws cognito-idp --region us-east-1"
+CLIENT=$(terraform output -raw api_cognito_user_pool_client_id)
+TOKEN=$($COGNITO initiate-auth --client-id $CLIENT --auth-flow USER_PASSWORD_AUTH \
+  --auth-parameters "USERNAME=you@example.com,PASSWORD=<password>" \
+  --query AuthenticationResult.AccessToken --output text)
 ```
 
-Without the header, or with a wrong key, the endpoint answers 404. Rotate the key with
-`terraform apply -replace=random_password.dev_token_key`, then restart the API service.
+A confirmed account is added to `Bidder` automatically. For an `Admin`, add the account to the group with your
+own AWS admin credentials, then sign in again (the groups travel inside the token):
+
+```bash
+$COGNITO admin-add-user-to-group \
+  --user-pool-id $(terraform output -raw users_cognito_user_pool_id) \
+  --username you@example.com --group-name Admin
+```
 
 **Check staging health:**
 

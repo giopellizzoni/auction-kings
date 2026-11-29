@@ -5,7 +5,8 @@
 > (`infra/terraform/staging/cognito*.tf`). How it differs from the plan below: groups are mapped with
 > `RoleClaimType = "cognito:groups"` (step 7's alternative), the metadata address is configurable so Moto
 > works, only **access** tokens of the configured app clients are accepted, and `/dev/token` was kept
-> (step 8): its HS256 tokens are routed by issuer to a second, local scheme. To sign up and sign in, follow
+> (step 8) for Development only (staging does not enable it): its HS256 tokens are routed by issuer to a second,
+> local scheme. To sign up and sign in, follow
 > the README section "Authenticating with Cognito". The rest of this guide is the original migration plan.
 
 ## Overview
