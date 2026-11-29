@@ -225,7 +225,7 @@ OutboxProcessor (every 1 s by default)
 
 | Hub | Purpose |
 |---|---|
-| `AuctionHub` | Per-auction groups (`auction-{id}`): `BidPlaced`, `AuctionClosed`; `AuctionExtended` is wired (`NotifyAuctionExtendedAsync`, relay kind) but nothing sends it yet — `PlaceBidCommandHandler` does not push anti-sniping extensions and `AuctionExtendedEvent` has no handler, so clients see a new `EndTime` only after `RequestStateSync`/reload |
+| `AuctionHub` | Per-auction groups (`auction-{id}`): `BidPlaced`, `AuctionClosed`, `AuctionExtended` (sent by `PlaceBidCommandHandler` after the commit when anti-sniping moved `EndTime`) |
 | `NotificationHub` | Per-user group (`user-{userId}`): notices addressed to one user, for example `AuctionCancelled` to the seller |
 
 Bidder identities are never pushed: `BidPlaced` carries the auction id, bid id, amount and currency only (ADR-005).

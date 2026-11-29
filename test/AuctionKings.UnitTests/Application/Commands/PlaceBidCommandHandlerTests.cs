@@ -102,6 +102,56 @@ public sealed class PlaceBidCommandHandlerTests
     }
 
     [Fact]
+    public async Task PlaceBidCommandHandler_BidInTheLastMinutes_ShouldNotifyTheNewEndTime()
+    {
+        var auction = CreateActiveAuction();
+        var originalEndTime = auction.EndTime;
+        _dateTimeProvider.UtcNow.Returns(originalEndTime.AddMinutes(-2));
+        _auctionRepository.GetByIdAsync(auction.Id, Arg.Any<CancellationToken>()).Returns(auction);
+
+        var command = new PlaceBidCommand(auction.Id, Guid.NewGuid(), 110m, "USD", "test-key");
+        await _handler.Handle(command, CancellationToken.None);
+
+        Assert.True(auction.EndTime > originalEndTime);
+        await _notificationService
+            .Received(1)
+            .NotifyAuctionExtendedAsync(auction.Id, auction.EndTime, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task PlaceBidCommandHandler_BidThatDoesNotExtend_ShouldNotNotifyAnExtension()
+    {
+        var auction = CreateActiveAuction();
+        _auctionRepository.GetByIdAsync(auction.Id, Arg.Any<CancellationToken>()).Returns(auction);
+
+        var command = new PlaceBidCommand(auction.Id, Guid.NewGuid(), 110m, "USD", "test-key");
+        await _handler.Handle(command, CancellationToken.None);
+
+        await _notificationService
+            .DidNotReceive()
+            .NotifyAuctionExtendedAsync(Arg.Any<Guid>(), Arg.Any<DateTime>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task PlaceBidCommandHandler_ExtensionThatWasNotCommitted_ShouldNotBeNotified()
+    {
+        var auctionId = Guid.NewGuid();
+        var auction = CreateActiveAuction();
+        _dateTimeProvider.UtcNow.Returns(auction.EndTime.AddMinutes(-2));
+        _auctionRepository.GetByIdAsync(auctionId, Arg.Any<CancellationToken>()).Returns(_ => CreateActiveAuction());
+        _unitOfWork
+            .CommitAsync(Arg.Any<CancellationToken>())
+            .Returns((Func<CallInfo, Task<int>>)(_ => throw new ConcurrencyException()));
+
+        var command = new PlaceBidCommand(auctionId, Guid.NewGuid(), 110m, "USD", "test-key");
+        await _handler.Handle(command, CancellationToken.None);
+
+        await _notificationService
+            .DidNotReceive()
+            .NotifyAuctionExtendedAsync(Arg.Any<Guid>(), Arg.Any<DateTime>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task PlaceBidCommandHandler_ConcurrencyConflictOnFirstAttempt_ShouldRetryAndSucceed()
     {
         var auctionId = Guid.NewGuid();
