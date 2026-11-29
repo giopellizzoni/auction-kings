@@ -1,7 +1,6 @@
 using AuctionKings.Application.Abstractions;
 using AuctionKings.Application.DTOs;
 using AuctionKings.Shared.Common;
-using Mapster;
 using MediatR;
 
 namespace AuctionKings.Application.Auctions.Queries.GetActiveAuctions;
@@ -33,10 +32,9 @@ public sealed class GetActiveAuctionsQueryHandler
             cacheKey,
             async ct =>
             {
-                var auctions = await _auctionRepository.GetActiveAuctionsAsync(request.Page, request.PageSize, ct);
+                var items = await _auctionRepository.GetActiveAuctionSummariesAsync(request.Page, request.PageSize, ct);
                 var totalCount = await _auctionRepository.CountActiveAuctionsAsync(ct);
 
-                var items = auctions.Adapt<List<AuctionSummaryDto>>();
                 return new PagedResult<AuctionSummaryDto>(items, totalCount, request.Page, request.PageSize);
             },
             CacheExpiry,

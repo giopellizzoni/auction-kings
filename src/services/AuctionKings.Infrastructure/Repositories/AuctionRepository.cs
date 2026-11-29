@@ -1,4 +1,5 @@
 using AuctionKings.Application.Abstractions;
+using AuctionKings.Application.DTOs;
 using AuctionKings.Domain.Aggregates;
 using AuctionKings.Domain.Enums;
 using AuctionKings.Infrastructure.Persistence;
@@ -19,17 +20,26 @@ internal sealed class AuctionRepository : IAuctionRepository
             .FirstOrDefaultAsync(a => a.Id == id, cancellationToken);
     }
 
-    public async Task<IReadOnlyList<Auction>> GetActiveAuctionsAsync(
+    public async Task<IReadOnlyList<AuctionSummaryDto>> GetActiveAuctionSummariesAsync(
         int page,
         int pageSize,
         CancellationToken cancellationToken = default
     )
     {
         return await _context.Auctions
+            .AsNoTracking()
             .Where(a => a.Status == AuctionStatus.Active)
             .OrderBy(a => a.EndTime)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
+            .Select(a => new AuctionSummaryDto(
+                a.Id,
+                a.Title,
+                a.CurrentPrice.Amount,
+                a.CurrentPrice.Currency,
+                a.EndTime,
+                a.Status,
+                _context.Bids.Count(b => b.AuctionId == a.Id)))
             .ToListAsync(cancellationToken);
     }
 

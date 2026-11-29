@@ -1,3 +1,4 @@
+using AuctionKings.Application.DTOs;
 using AuctionKings.Domain.Aggregates;
 
 namespace AuctionKings.Application.Abstractions;
@@ -6,7 +7,11 @@ public interface IAuctionRepository
 {
     Task<Auction?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default);
 
-    Task<IReadOnlyList<Auction>> GetActiveAuctionsAsync(
+    /// <summary>
+    /// Read model of one page of active auctions, soonest end time first. The bid count is computed by the
+    /// database; no aggregate or bid is loaded.
+    /// </summary>
+    Task<IReadOnlyList<AuctionSummaryDto>> GetActiveAuctionSummariesAsync(
         int page,
         int pageSize,
         CancellationToken cancellationToken = default

@@ -99,6 +99,47 @@ public sealed class AuctionRepositoryTests
         Assert.True(reloaded.CloseExpired(now).IsFailure);
     }
 
+    [Fact]
+    public async Task AuctionRepository_GetActiveAuctionSummaries_ShouldCountEveryBidOfEachAuction()
+    {
+        var withBidsId = await AddActiveAuctionWithBidsAsync(bidCount: 3);
+        var withoutBidsId = await AddActiveAuctionWithBidsAsync(bidCount: 0);
+
+        await using var readContext = _fixture.CreateDbContext();
+        var summaries = await new AuctionRepository(readContext).GetActiveAuctionSummariesAsync(1, 1000);
+
+        var withBids = Assert.Single(summaries, a => a.Id == withBidsId);
+        Assert.Equal(3, withBids.BidCount); // two outbid and one winning
+        Assert.Equal(130m, withBids.CurrentPrice);
+        Assert.Equal("USD", withBids.Currency);
+        Assert.Equal(0, Assert.Single(summaries, a => a.Id == withoutBidsId).BidCount);
+        Assert.Empty(readContext.ChangeTracker.Entries());
+    }
+
+    private async Task<Guid> AddActiveAuctionWithBidsAsync(int bidCount)
+    {
+        await using var context = _fixture.CreateDbContext();
+        var startTime = DateTime.UtcNow.AddHours(-1);
+        var auction = Auction.Create(
+            "Auction With Bids",
+            "Listing read model",
+            new Money(100m, "USD"),
+            startTime,
+            AuctionDuration.FromDays(1),
+            Guid.NewGuid()
+        ).Value;
+
+        for (var i = 1; i <= bidCount; i++)
+        {
+            var bid = auction.PlaceBid(Guid.NewGuid(), new Money(100m + (10m * i), "USD"), startTime.AddMinutes(i));
+            Assert.True(bid.IsSuccess);
+        }
+
+        await new AuctionRepository(context).AddAsync(auction);
+        await context.SaveChangesAsync();
+        return auction.Id;
+    }
+
     // Auction.Create makes a past-start auction Active, so seed it Pending with a future window and then move the
     // window into the past directly, which is the state a never-activated auction ends up in.
     private async Task<Guid> AddPendingAuctionAsync(DateTime startTime, DateTime endTime)

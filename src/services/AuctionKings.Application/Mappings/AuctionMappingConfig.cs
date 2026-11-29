@@ -17,16 +17,6 @@ internal sealed class AuctionMappingConfig : IRegister
                 src.PlacedAt,
                 src.Status));
 
-        config.NewConfig<Auction, AuctionSummaryDto>()
-            .ConstructUsing(src => new AuctionSummaryDto(
-                src.Id,
-                src.Title,
-                src.CurrentPrice.Amount,
-                src.CurrentPrice.Currency,
-                src.EndTime,
-                src.Status,
-                src.Bids.Count));
-
         config.NewConfig<Auction, AuctionDetailDto>()
             .ConstructUsing(src => new AuctionDetailDto(
                 src.Id,
