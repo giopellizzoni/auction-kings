@@ -67,3 +67,8 @@ updates:
     directory: /infra/terraform/staging
     schedule:
       interval: weekly
+
+  - package-ecosystem: terraform
+    directory: /infra/terraform/staging-bootstrap
+    schedule:
+      interval: weekly

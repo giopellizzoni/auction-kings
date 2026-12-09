@@ -11,7 +11,8 @@ data "archive_file" "cognito_post_confirmation" {
 }
 
 resource "aws_iam_role" "cognito_post_confirmation" {
-  name = local.post_confirmation_function_name
+  name                 = local.post_confirmation_function_name
+  permissions_boundary = local.workload_boundary_arn
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"

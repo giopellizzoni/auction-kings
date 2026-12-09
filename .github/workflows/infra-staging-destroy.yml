@@ -12,18 +12,19 @@
 # exactly "destroy-staging".
 #
 # What it removes: everything in the staging Terraform state — ECS
-# cluster/services, ALB, the API's certificate and DNS records, VPC,
-# RDS (no final snapshot), ElastiCache, SQS, Secrets Manager secrets
-# (no recovery window), CloudWatch log groups and the ECS IAM roles.
+# cluster/services, ALB, the API's DNS alias, VPC, RDS (no final
+# snapshot), ElastiCache, SQS, Secrets Manager secrets (no recovery
+# window), CloudWatch log groups, the Cognito pool and the workload IAM
+# roles.
 #
 # What it keeps (free or near-free, needed to provision again):
-#   • the GitHub Actions deploy role and its inline policies — the
-#     identity this workflow runs as. It is moved out of the state first
-#     (scripts/staging-deploy-role.sh forget) and re-imported by the next
-#     infra-staging.yml run.
+#   • everything in infra/terraform/staging-bootstrap: the GitHub Actions
+#     deploy role (the identity this workflow runs as), the permissions
+#     boundary of the workload roles and the API's TLS certificate. They
+#     are not in this state, so the destroy cannot reach them.
 #   • the S3 state bucket, the DynamoDB lock table, the GitHub OIDC
 #     provider and the domain's Route 53 hosted zone (all created
-#     outside this Terraform configuration).
+#     outside the staging Terraform configuration).
 # docs/runbook.md §7 explains how to delete those too, with admin
 # credentials, for a complete wipe of the account.
 #
@@ -82,10 +83,6 @@ jobs:
         working-directory: ${{ env.TF_WORKING_DIR }}
         run: terraform init -input=false
 
-      - name: Keep the deploy role out of the destroy
-        working-directory: ${{ env.TF_WORKING_DIR }}
-        run: ../../../scripts/staging-deploy-role.sh forget
-
       - name: Terraform Plan (destroy)
         working-directory: ${{ env.TF_WORKING_DIR }}
         run: terraform plan -destroy -input=false -no-color -var-file="$TF_VAR_FILE" -out=destroy.tfplan
@@ -132,8 +129,8 @@ jobs:
           {
             echo "### Staging destroyed"
             echo ""
-            echo "Kept: deploy role \`${NAME_PREFIX}-github-deploy\` (out of the state until the next infra run),"
-            echo "S3 state bucket, DynamoDB lock table, GitHub OIDC provider."
+            echo "Kept (staging-bootstrap): deploy role \`${NAME_PREFIX}-github-deploy\`, workload boundary,"
+            echo "API certificate. Also kept: S3 state bucket, DynamoDB lock table, GitHub OIDC provider."
             echo ""
             echo "To bring staging back: set the MediatR license secret value, then run"
             echo "**Infrastructure – Staging** and **Deploy to Staging**."

@@ -354,10 +354,10 @@ Staging served plain HTTP. Cognito access tokens (in the header, and in the `acc
 ### Decision
 
 - **The API answers at `https://staging-api.pellizzonicode.com`.** One label below the apex, so a future `*.pellizzonicode.com` wildcard would cover it.
-- **Terraform owns the certificate and the records, not the zone.** It requests an ACM certificate for that name on each provisioning, validates it through a DNS record and creates an alias A record to the ALB. Certificates already in the account are neither used nor managed.
+- **Terraform owns the certificate and the records, not the zone.** It requests an ACM certificate for that name, validates it through a DNS record and creates an alias A record to the ALB. Certificates already in the account are neither used nor managed. *Update (ADR-014): the certificate and its validation record moved to the bootstrap root and survive a teardown; the staging root only looks the certificate up and keeps the alias record.*
 - **The ALB terminates TLS** on 443 with `ELBSecurityPolicy-TLS13-1-2-2021-06`. Port 80 only answers with a 301 to HTTPS.
-- **The zone is referenced by id (`dns.zone_id`), with no data source.** `terraform import` reads data sources, and the deploy-role re-adoption in `infra-staging.yml` runs before the role has any Route 53 permission, so a zone lookup would block the first provisioning. For the same import step, the validation record uses `one()` instead of a `for_each` over a certificate that does not exist yet.
-- **The deploy role gets two inline policies.** `tls-dns`, applied by the bootstrap step of `infra-staging.yml` before the plan, requests and tags certificates and writes records in that zone only. `tls-certificate-delete`, created right after the certificate, allows `acm:DeleteCertificate` on that certificate's ARN only, so no other certificate of the account can be deleted, whatever its tags. A tag condition was rejected: the role can add the tag itself.
+- **The zone is referenced by id (`dns.zone_id`), with no data source.** The zone is not Terraform's, so a lookup would only add a permission to read it.
+- **The deploy role may write records in that zone only.** *Update (ADR-014): the original `tls-dns` and `tls-certificate-delete` inline policies, which let the role request, tag and delete certificates, no longer exist. The role can only read the certificate.*
 - **Staging no longer enables `/dev/token`.** Its key could mint an `Admin` token for anyone who held it, and Cognito is the identity provider: users sign in there, and an `Admin` is added to the group with AWS admin credentials (`docs/runbook.md` §7). The endpoint stays available in Development. The signing secret behind the local scheme was removed from staging as well (ADR-006, issue #237).
 
 ### Cost
@@ -368,10 +368,30 @@ About nothing extra: public ACM certificates are free, the hosted zone already e
 
 - Traffic between the ALB and the API tasks is plain HTTP inside the VPC.
 - The API does not read `X-Forwarded-Proto`, so absolute URLs it builds (the `Location` header of a `201`) start with `http://`; following one goes through the redirect.
-- The first provisioning can fail while IAM propagates the new permissions; running it again is enough.
-- The role can add tags to any certificate of the account. Limiting that by tag was left out: the AWS documentation does not say how tag conditions apply while a certificate is being requested, and tagging no longer leads to anything else.
-- Changing `dns.api_hostname` replaces the certificate, and the role is then denied deleting the old one: delete it with your own credentials and run the workflow again.
-- If a first apply fails right after the certificate is requested, run it again before a teardown, so that the delete permission exists.
-- These limits guard against mistakes, not against whoever controls the role: through `iam-roles` it can already rewrite its own inline policies. Restricting that is a separate change.
-- The deploy role's inline policies now take about 9,700 of the 10,240 characters IAM allows per role. A further large permission needs a managed policy.
-- The hostname is repeated in `deploy-staging.yml`, which only prints it.
+- The hostname is repeated in `deploy-staging.yml`, which only prints it, and in the `dns` of both Terraform roots.
+- *Resolved by ADR-014:* the deploy role could rewrite its own policies through `iam-roles` (issue #240), and the certificate was requested and deleted by the deploy role (issues #235, #243). Changing `dns.api_hostname` now means applying the bootstrap root, which issues the new certificate; the old one stays until an administrator deletes it.
+
+---
+
+## ADR-014: The Deploy Role Cannot Change Its Own Permissions
+
+### Context
+
+The role GitHub Actions deploys staging with (`auction-kings-staging-github-deploy`) was created and updated by the same Terraform configuration it ran, and its `iam-roles` policy allowed IAM writes on every `role/auction-kings-staging-*`, which includes itself. Anyone who could run a workflow in the repository could therefore attach `AdministratorAccess` to the role, or create another role of that prefix, give it that policy and pass it to ECS or Lambda (issue #240). Denying only the role's own ARN would not stop the second path.
+
+### Decision
+
+- **A second Terraform root, `infra/terraform/staging-bootstrap`, applied only by an administrator from a workstation.** No workflow runs it, and its state key (`staging-bootstrap/terraform.tfstate`) is outside what the deploy role can read. It owns the deploy role and its policies, the permissions boundary of the workload roles and the API's ACM certificate with its DNS validation record. `prevent_destroy` guards the role and the certificate.
+- **A permissions boundary on every workload role.** `auction-kings-staging-workload-boundary` allows the union of what the three roles of the staging root need: the staging secrets, the bid-event queues, log writes, ECR pull and the one Cognito action of the post-confirmation Lambda. It has no IAM, STS or Organizations action. The deploy role can create a role, or write its policies, only when the role carries the boundary (`iam:PermissionsBoundary` condition), and can attach only `AmazonECSTaskExecutionRolePolicy` among managed policies. Whatever it puts in a role, the role stays inside the boundary.
+- **`iam:PassRole` only for the three workload roles,** and only to `ecs-tasks.amazonaws.com` and `lambda.amazonaws.com`. A role the deploy creates by itself can never be handed to a service.
+- **Explicit denies, which override every allow:** any IAM write on the deploy role itself, any change to the boundary or to the role's own managed policy, and `iam:DeleteRolePermissionsBoundary` on any role.
+- **The certificate moved to the bootstrap root.** The staging root finds it with `data "aws_acm_certificate"` by the exact hostname and `ISSUED` status, so it cannot match another certificate of the account. The deploy role lost every ACM permission except reading, and the `tls-certificate-delete` policy is gone. A teardown keeps the certificate (public ACM certificates are free), which also removes the leftover-certificate problem of issue #243 and makes the next provisioning faster.
+- **The workflows no longer touch the role.** The "re-adopt" and "bootstrap" steps of `infra-staging.yml`, the "forget" step of `infra-staging-destroy.yml` and `scripts/staging-deploy-role.sh` are deleted: the role is not in the staging state, so a destroy cannot reach it. The DNS and certificate-lookup permissions are a customer-managed policy, which also frees room under the 10,240-character quota for inline policies (issue #241): the inline policies now take about 9,400 characters.
+
+### Limitations
+
+- A change to the deploy role, to the boundary or to the certificate needs an administrator and a local `apply` of the bootstrap root (`docs/runbook.md`, "Staging bootstrap"). A workload role that needs a permission the boundary lacks fails at apply time until the boundary is widened there.
+- The role can still change the trust policy, description and tags of any other `auction-kings-staging-*` role (those actions have no boundary condition). Such a role stays inside the boundary, and the three passable ones are the only ones a service can use.
+- Inside the boundary the role can read every secret under `/auction-kings/staging/`, as it could before.
+- The trust policy accepts every workflow of the repository (`repo:giopellizzoni/auction-kings:*`), not only the infra ones on `develop`. Narrowing it is a separate change.
+- The `dns` values are repeated in both roots' tfvars; the two must agree.

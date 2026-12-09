@@ -10,9 +10,9 @@ locals {
   public_cidrs  = var.vpc.public_subnets
   private_cidrs = var.vpc.private_subnets
 
-  # GitHub OIDC provider ARN — constructed to avoid needing iam:ListOpenIDConnectProviders
-  # on the bootstrap role.
-  github_oidc_provider_arn = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:oidc-provider/token.actions.githubusercontent.com"
+  # Permissions boundary of every role this configuration creates. The policy belongs to infra/terraform/staging-bootstrap;
+  # its ARN is built from the name it is given there, so this root needs no remote state of that one.
+  workload_boundary_arn = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/${local.name_prefix}-workload-boundary"
 
   # Build the PostgreSQL connection string from RDS outputs.
   db_connection_string = "Host=${aws_db_instance.postgres.address};Port=${aws_db_instance.postgres.port};Database=${var.rds.name};Username=${var.rds.username};Password=${random_password.db.result};SSL Mode=Require;Trust Server Certificate=true"
