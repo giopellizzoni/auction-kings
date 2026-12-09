@@ -10,13 +10,6 @@ variable "aws_region" {
   nullable    = false
 }
 
-variable "github" {
-  description = "GitHub OIDC configuration for the deploy role trust policy."
-  type = object({
-    repo = string
-  })
-}
-
 variable "vpc" {
   description = "VPC network configuration."
   type = object({
