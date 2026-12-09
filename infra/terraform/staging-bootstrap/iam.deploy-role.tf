@@ -170,15 +170,26 @@ resource "aws_iam_policy" "deploy_dns" {
         Resource = "*"
       },
       {
-        # Records can be written in this zone only. The id comes from a variable so that this policy depends on
-        # nothing that needs the permissions it grants.
-        Sid    = "DnsZone"
-        Effect = "Allow"
-        Action = [
-          "route53:GetHostedZone", "route53:ListResourceRecordSets", "route53:ListTagsForResource",
-          "route53:ChangeResourceRecordSets",
-        ]
+        # The id comes from a variable so that this policy depends on nothing that needs the permissions it grants.
+        Sid      = "DnsZoneRead"
+        Effect   = "Allow"
+        Action   = ["route53:GetHostedZone", "route53:ListResourceRecordSets", "route53:ListTagsForResource"]
         Resource = "arn:aws:route53:::hostedzone/${var.dns.zone_id}"
+      },
+      {
+        # The zone is the whole domain's: the only record the deploy writes is the A alias of the staging API
+        # (route53.api.tf of the staging root). Every change of a batch has to match all three conditions.
+        Sid      = "DnsApiRecord"
+        Effect   = "Allow"
+        Action   = "route53:ChangeResourceRecordSets"
+        Resource = "arn:aws:route53:::hostedzone/${var.dns.zone_id}"
+        Condition = {
+          "ForAllValues:StringEquals" = {
+            "route53:ChangeResourceRecordSetsNormalizedRecordNames" = [lower(trimsuffix(var.dns.api_hostname, "."))]
+            "route53:ChangeResourceRecordSetsRecordTypes"           = ["A"]
+            "route53:ChangeResourceRecordSetsActions"               = ["CREATE", "UPSERT", "DELETE"]
+          }
+        }
       },
       {
         Sid      = "DnsChangeStatus"
@@ -425,13 +436,22 @@ resource "aws_iam_role_policy" "github_actions_iam" {
     Version = "2012-10-17"
     Statement = [
       {
-        # No other role can be passed to a service.
-        Sid      = "PassWorkloadRoles"
+        # No other role can be passed to a service, and each of the three only to the service that runs it.
+        Sid      = "PassEcsRoles"
         Effect   = "Allow"
         Action   = "iam:PassRole"
-        Resource = local.workload_role_arns
+        Resource = local.ecs_role_arns
         Condition = {
-          StringEquals = { "iam:PassedToService" = ["ecs-tasks.amazonaws.com", "lambda.amazonaws.com"] }
+          StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" }
+        }
+      },
+      {
+        Sid      = "PassLambdaRole"
+        Effect   = "Allow"
+        Action   = "iam:PassRole"
+        Resource = local.lambda_role_arn
+        Condition = {
+          StringEquals = { "iam:PassedToService" = "lambda.amazonaws.com" }
         }
       },
       {

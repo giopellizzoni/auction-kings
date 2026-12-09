@@ -10,11 +10,11 @@ locals {
   # The three workload roles of iam.workload-roles.tf, the only ones the deploy role can pass to a service.
   # The staging root builds the same ARNs from the same names (locals.tf there).
   role_arn_prefix = "arn:aws:iam::${local.account_id}:role/${local.name_prefix}"
-  workload_role_arns = [
+  ecs_role_arns = [
     "${local.role_arn_prefix}-ecs-execution",
     "${local.role_arn_prefix}-ecs-task",
-    "${local.role_arn_prefix}-cognito-post-confirmation",
   ]
+  lambda_role_arn = "${local.role_arn_prefix}-cognito-post-confirmation"
 
   deploy_role_name = "${local.name_prefix}-github-deploy"
   deploy_role_arn  = "${local.role_arn_prefix}-github-deploy"

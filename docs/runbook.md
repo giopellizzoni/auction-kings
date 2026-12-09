@@ -390,8 +390,8 @@ terraform output deploy_role_arn   # the value of the AWS_STAGING_DEPLOY_ROLE_AR
 
 **Certificate and DNS (ADR-013, ADR-014).** `Infrastructure – Staging` looks the certificate up by the exact
 hostname (it never matches another certificate of the account) and writes the alias record into the Route 53 hosted
-zone named by `dns.zone_id`. The deploy role may write records in that zone only and may read, never change, the
-certificate.
+zone named by `dns.zone_id`. In that zone the deploy role may write only the `A` record of that hostname, and it may
+read, never change, the certificate.
 
 ### Tearing staging down
 
