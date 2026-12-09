@@ -15,10 +15,10 @@ resource "aws_ecs_cluster_capacity_providers" "fargate" {
   cluster_name       = aws_ecs_cluster.main.name
   capacity_providers = ["FARGATE", "FARGATE_SPOT"]
 
+  # Staging runs on Spot (ADR-015). To go back to regular Fargate, use "FARGATE" here and in both services.
   default_capacity_provider_strategy {
-    base              = 1
-    weight            = 100
-    capacity_provider = "FARGATE"
+    weight            = 1
+    capacity_provider = "FARGATE_SPOT"
   }
 }
 
@@ -94,7 +94,13 @@ resource "aws_ecs_service" "api" {
   cluster         = aws_ecs_cluster.main.id
   task_definition = aws_ecs_task_definition.api.arn
   desired_count   = var.ecs.api_desired_count
-  launch_type     = "FARGATE"
+
+  # Spot: AWS can stop a task with a 2-minute warning and ECS starts another one (ADR-015). The task definition still
+  # requires FARGATE; only the capacity provider changes.
+  capacity_provider_strategy {
+    capacity_provider = "FARGATE_SPOT"
+    weight            = 1
+  }
 
   # Public subnets with a public IP for outbound traffic through the Internet Gateway (no NAT Gateway, ADR-012).
   # Inbound stays closed by the security group: only the ALB reaches port 8080.
@@ -125,7 +131,7 @@ resource "aws_ecs_service" "api" {
   }
 
   # The target group must be attached to the load balancer before the service registers in it.
-  depends_on = [aws_lb_listener.https]
+  depends_on = [aws_lb_listener.https, aws_ecs_cluster_capacity_providers.fargate]
 
   tags = merge(local.common_tags, {
     Name = "${local.name_prefix}-api-service"
