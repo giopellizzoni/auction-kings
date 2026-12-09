@@ -375,3 +375,25 @@ About nothing extra: public ACM certificates are free, the hosted zone already e
 - These limits guard against mistakes, not against whoever controls the role: through `iam-roles` it can already rewrite its own inline policies. Restricting that is a separate change.
 - The deploy role's inline policies now take about 9,700 of the 10,240 characters IAM allows per role. A further large permission needs a managed policy.
 - The hostname is repeated in `deploy-staging.yml`, which only prints it.
+
+---
+
+## ADR-015: Staging Containers on Fargate Spot
+
+### Context
+
+Staging runs two always-on containers (API and worker). On regular Fargate they are about US$ 18 a month; nobody depends on staging staying up, so a stopped task costs little.
+
+### Decision
+
+- **The API and the worker run on `FARGATE_SPOT`.** Both `aws_ecs_service` resources use `capacity_provider_strategy` (weight 1) instead of `launch_type`, and the cluster default is `FARGATE_SPOT`. Task definitions still say `requires_compatibilities = ["FARGATE"]`. Spot capacity is spare AWS capacity at up to 70% less.
+
+### Limitations
+
+- AWS can take a Spot task back at any time, with a 2-minute warning (the container receives `SIGTERM`). ECS then starts a replacement task on its own; for a short moment the API can have fewer tasks than `api_desired_count`, so the ALB may answer `503`, and the worker pauses until its replacement starts.
+- Spot capacity can run out in a zone; a replacement may then wait until capacity returns.
+- Switching an existing service between `launch_type` and `capacity_provider_strategy` makes Terraform replace the service (a few minutes of downtime). On an environment that is torn down, there is nothing to replace.
+
+### Going back to regular Fargate
+
+Change `capacity_provider` to `"FARGATE"` in `aws_ecs_cluster_capacity_providers.fargate` (`ecs.api.tf`), `aws_ecs_service.api` (`ecs.api.tf`) and `aws_ecs_service.worker` (`ecs.worker.tf`), then run the infrastructure workflow. Do not use this for production: a Spot interruption there is a loss of capacity without notice to users.
