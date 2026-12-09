@@ -72,7 +72,7 @@ builder.Services.AddOpenApi(
     }
 );
 
-// JWT Authentication
+// JWT Authentication: the local HS256 scheme is Development-only (Jwt:Enabled); Cognito is the identity provider.
 builder.Services.AddSingleton<IValidateOptions<JwtOptions>, JwtOptionsValidator>();
 builder
     .Services.AddOptions<JwtOptions>()
@@ -87,7 +87,7 @@ var jwtOptions =
 
 // Validate eagerly: the signing key is built below, and a bad secret should fail here with an
 // actionable message rather than as IDX10703 on the first request.
-var jwtValidation = new JwtOptionsValidator().Validate(null, jwtOptions);
+var jwtValidation = new JwtOptionsValidator(builder.Environment).Validate(null, jwtOptions);
 if (jwtValidation.Failed)
 {
     throw new OptionsValidationException(

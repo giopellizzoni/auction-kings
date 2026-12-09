@@ -33,7 +33,7 @@ AuctionKings is a real-time auction platform built with .NET 10 / ASP.NET Core 1
 | Real-time backplane | Redis (SignalR) |
 | Worker-to-API real-time | Redis Stream relay (ADR-011) |
 | Event delivery | Transactional Outbox → AWS SQS |
-| Auth (current) | JWT HS256, signing key from configuration (never committed, ADR-006) |
+| Auth (current) | Amazon Cognito RS256 access tokens; a local HS256 scheme exists in Development only (ADR-006) |
 | Auth (roadmap) | AWS Cognito (RS256) |
 | Logging | Serilog — structured JSON |
 | Background workers | .NET Worker Service |
@@ -290,7 +290,7 @@ PostgreSQL's `xmin` was the original choice (ADR-001) but is not used: Npgsql 10
 
 ### JWT Authentication (current)
 
-Local HS256 tokens. The signing key comes from `Jwt:Secret`; the API refuses to start if it is missing, shorter than 32 bytes or the old placeholder, and no key is committed (ADR-006). The `sub` claim carries the user ID, and the policies are `Bidder` and `Admin`. SignalR clients that cannot set headers on a WebSocket pass the token as the `access_token` query parameter, which is read only for paths under `/hubs`.
+Cognito is the identity provider (see the README, "Authenticating with Cognito"). Beside it the API has a local HS256 scheme for `/dev/token` and the tests: it exists only when `Jwt:Enabled` is true, which the API refuses outside Development, so deployed environments have no shared signing secret (ADR-006). When it is on, the key comes from `Jwt:Secret` (at least 32 bytes, never committed). The `sub` claim carries the user ID, and the policies are `Bidder` and `Admin`. SignalR clients that cannot set headers on a WebSocket pass the token as the `access_token` query parameter, which is read only for paths under `/hubs`.
 
 ### JWT Authentication (roadmap — AWS Cognito)
 
@@ -397,7 +397,7 @@ ALB (public subnets, HTTPS :443 at staging-api.pellizzonicode.com; HTTP :80 only
             ├─► RDS PostgreSQL 16 (db.t4g.micro, encrypted, private subnet)
             ├─► ElastiCache Redis 7 (cache.t4g.micro, TLS + AUTH, private subnet)
             ├─► SQS bid-events queue + DLQ
-            └─► Secrets Manager (DB password, Redis AUTH, JWT secret,
+            └─► Secrets Manager (DB password, Redis AUTH,
                                  MediatR license: created empty, value set out of band)
 ```
 
@@ -473,7 +473,7 @@ Full context, consequences, and trade-offs for each ADR are in [decisions.md](de
 | ADR-003 | Documented system limits | Page sizes, rate limit, outbox and JWT defaults in one place |
 | ADR-004 | Explicit CORS origin allowlist | No cross-origin browser access unless an origin is listed |
 | ADR-005 | Bidding is never public | Bidder identities are never exposed to other users |
-| ADR-006 | No signing secrets in source control | The JWT key comes from configuration and is validated at startup |
+| ADR-006 | No signing secrets in source control | The local JWT key is Development-only; deployed environments have none |
 | ADR-007 | SignalR throttling | Per-user invocation, connection, group and message-size limits |
 | ADR-008 | Atomic connection tracking | Lua scripts keep the connection sets consistent and expiring |
 | ADR-009 | Versioned cache scopes | Constant-time invalidation without scanning keys |

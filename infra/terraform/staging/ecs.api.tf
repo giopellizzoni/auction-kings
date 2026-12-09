@@ -48,11 +48,9 @@ resource "aws_ecs_task_definition" "api" {
         { name = "Database__MigrateOnStartup", value = "true" },
         { name = "ConnectionStrings__DefaultConnection", value = local.db_connection_string },
         { name = "ConnectionStrings__Redis", value = local.redis_connection_string },
-        { name = "Jwt__Issuer", value = var.jwt.issuer },
-        { name = "Jwt__Audience", value = var.jwt.audience },
-        { name = "Jwt__ExpiresInMinutes", value = tostring(var.jwt.expires_in_minutes) },
-        # Cognito is the identity provider. The Jwt__* values stay because JwtOptionsValidator requires them in every
-        # environment; /dev/token is not enabled here (ADR-013).
+        # Cognito is the only identity provider. There is deliberately no Jwt__* setting: the local HS256 scheme
+        # (Jwt:Enabled) is Development-only, so no shared signing secret exists here to read and sign Admin tokens
+        # with (ADR-006), and /dev/token is not enabled either (ADR-013).
         { name = "Cognito__Region", value = var.aws_region },
         { name = "Cognito__UserPoolId", value = aws_cognito_user_pool.users.id },
         { name = "Cognito__ClientIds__0", value = aws_cognito_user_pool_client.api.id },
@@ -62,7 +60,6 @@ resource "aws_ecs_task_definition" "api" {
 
       # Secrets injected at task start by the execution role — never appear in plain-text env vars in the console.
       secrets = [
-        { name = "Jwt__Secret", valueFrom = aws_secretsmanager_secret.jwt_secret.arn },
         # Created empty by Terraform; the value is set out of band (docs/runbook.md section 7).
         # The task fails to start until the secret has a value.
         { name = "MediatR__License", valueFrom = aws_secretsmanager_secret.mediatr_license.arn },

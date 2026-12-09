@@ -72,15 +72,6 @@ variable "ecs" {
   })
 }
 
-variable "jwt" {
-  description = "JWT token configuration."
-  type = object({
-    issuer             = string
-    audience           = string
-    expires_in_minutes = number
-  })
-}
-
 variable "cloudwatch" {
   description = "CloudWatch Logs configuration."
   type = object({

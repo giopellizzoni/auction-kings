@@ -10,7 +10,8 @@ namespace AuctionKings.API.Auth;
 /// <list type="bullet">
 /// <item><see cref="CognitoScheme"/> — RS256 access tokens from the Cognito user pool (the real identity provider);</item>
 /// <item><see cref="LocalScheme"/> — HS256 tokens signed with <c>Jwt:Secret</c>, minted only by <c>/dev/token</c>
-/// and by tests.</item>
+/// and by tests. Registered only when <c>Jwt:Enabled</c> is true, which is Development only: elsewhere no shared
+/// secret can sign an accepted token.</item>
 /// </list>
 /// The default scheme looks at the token's (unvalidated) issuer only to pick which scheme validates it.
 /// </summary>
@@ -27,14 +28,25 @@ internal static class AuthenticationSetup
         CognitoOptions cognito
     )
     {
+        if (!jwt.Enabled && !cognito.Enabled)
+        {
+            throw new InvalidOperationException(
+                "No authentication scheme is configured: set the Cognito section (the identity provider), or "
+                    + $"'{JwtOptions.SectionName}:{nameof(JwtOptions.Enabled)}' for local development."
+            );
+        }
+
         var authentication = services
             .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             .AddPolicyScheme(
                 JwtBearerDefaults.AuthenticationScheme,
                 "Cognito or local JWT",
-                options => options.ForwardDefaultSelector = context => SelectScheme(context, cognito)
-            )
-            .AddJwtBearer(
+                options => options.ForwardDefaultSelector = context => SelectScheme(context, cognito, jwt)
+            );
+
+        if (jwt.Enabled)
+        {
+            authentication.AddJwtBearer(
                 LocalScheme,
                 options =>
                 {
@@ -51,6 +63,7 @@ internal static class AuthenticationSetup
                     options.Events = new JwtBearerEvents { OnMessageReceived = ReadHubToken };
                 }
             );
+        }
 
         if (cognito.Enabled)
         {
@@ -112,12 +125,20 @@ internal static class AuthenticationSetup
             : "The token was issued to an app client this API does not accept.";
     }
 
-    /// <summary>Picks the scheme from the token's issuer; anything not from the Cognito pool goes to the local scheme.</summary>
-    internal static string SelectScheme(HttpContext context, CognitoOptions cognito)
+    /// <summary>
+    /// Picks the scheme from the token's issuer; anything not from the Cognito pool goes to the local scheme, when
+    /// there is one. Without it every token goes to Cognito, whatever issuer it claims.
+    /// </summary>
+    internal static string SelectScheme(HttpContext context, CognitoOptions cognito, JwtOptions jwt)
     {
         if (!cognito.Enabled)
         {
             return LocalScheme;
+        }
+
+        if (!jwt.Enabled)
+        {
+            return CognitoScheme;
         }
 
         var token = ExtractToken(context.Request);

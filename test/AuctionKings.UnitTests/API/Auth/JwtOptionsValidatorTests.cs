@@ -1,4 +1,6 @@
 using AuctionKings.API.Auth;
+using Microsoft.Extensions.Hosting;
+using NSubstitute;
 
 namespace AuctionKings.UnitTests.API.Auth;
 
@@ -7,18 +9,64 @@ public sealed class JwtOptionsValidatorTests
     // The key that was committed to appsettings.Development.json before #104.
     private const string CommittedPlaceholder = "dev-only-secret-key-at-least-32-chars!!";
 
-    private readonly JwtOptionsValidator _validator = new();
+    private readonly JwtOptionsValidator _validator = ValidatorFor(Environments.Development);
+
+    private static JwtOptionsValidator ValidatorFor(string environmentName)
+    {
+        var environment = Substitute.For<IHostEnvironment>();
+        environment.EnvironmentName.Returns(environmentName);
+        return new JwtOptionsValidator(environment);
+    }
 
     private static JwtOptions Options(
         string secret = "0123456789abcdef0123456789abcdef",
         string issuer = "auction-kings-dev",
-        string audience = "auction-kings-dev"
+        string audience = "auction-kings-dev",
+        bool enabled = true
     ) => new()
     {
+        Enabled = enabled,
         Secret = secret,
         Issuer = issuer,
         Audience = audience,
     };
+
+    [Theory]
+    [InlineData("Development")]
+    [InlineData("Staging")]
+    [InlineData("Production")]
+    public void Disabled_local_scheme_needs_no_secret_issuer_or_audience_anywhere(string environmentName)
+    {
+        // Issue #237: with the local scheme off there is no signing key to protect, so none is required.
+        var result = ValidatorFor(environmentName).Validate(null, new JwtOptions());
+
+        Assert.True(result.Succeeded);
+    }
+
+    [Theory]
+    [InlineData("Staging")]
+    [InlineData("Production")]
+    [InlineData("")]
+    public void Enabled_local_scheme_fails_startup_outside_Development(string environmentName)
+    {
+        // Anyone who can read the signing secret could mint an Admin token with it.
+        var result = ValidatorFor(environmentName).Validate(null, Options());
+
+        Assert.True(result.Failed);
+        Assert.Contains("only in Development", result.FailureMessage);
+    }
+
+    [Fact]
+    public void Enabled_local_scheme_is_accepted_in_Development()
+    {
+        Assert.True(ValidatorFor(Environments.Development).Validate(null, Options()).Succeeded);
+    }
+
+    [Fact]
+    public void Local_scheme_is_off_by_default()
+    {
+        Assert.False(new JwtOptions().Enabled);
+    }
 
     [Fact]
     public void Validate_ShouldSucceed_ForGeneratedLengthSecret()
@@ -88,7 +136,7 @@ public sealed class JwtOptionsValidatorTests
     [Fact]
     public void Validate_ShouldReportEveryProblemAtOnce()
     {
-        var result = _validator.Validate(null, new JwtOptions());
+        var result = _validator.Validate(null, new JwtOptions { Enabled = true });
 
         Assert.True(result.Failed);
         Assert.Equal(3, result.Failures!.Count());
@@ -109,5 +157,22 @@ public sealed class JwtOptionsValidatorTests
         Assert.DoesNotContain(CommittedPlaceholder, json, StringComparison.OrdinalIgnoreCase);
         using var doc = System.Text.Json.JsonDocument.Parse(json);
         Assert.False(doc.RootElement.TryGetProperty("Jwt", out var jwt) && jwt.TryGetProperty("Secret", out _));
+    }
+
+    [Fact]
+    public void DevelopmentSettings_ShouldEnableTheLocalScheme_AndTheBaseSettingsShouldNot()
+    {
+        // Development needs it for /dev/token; every other environment must opt out by default.
+        var apiAssemblyDir = Path.GetDirectoryName(typeof(JwtOptions).Assembly.Location)!;
+
+        using var development = System.Text.Json.JsonDocument.Parse(
+            File.ReadAllText(Path.Combine(apiAssemblyDir, "appsettings.Development.json")));
+        using var baseline = System.Text.Json.JsonDocument.Parse(
+            File.ReadAllText(Path.Combine(apiAssemblyDir, "appsettings.json")));
+
+        Assert.True(development.RootElement.GetProperty("Jwt").GetProperty("Enabled").GetBoolean());
+        Assert.False(baseline.RootElement.TryGetProperty("Jwt", out var jwt)
+            && jwt.TryGetProperty("Enabled", out var enabled)
+            && enabled.GetBoolean());
     }
 }

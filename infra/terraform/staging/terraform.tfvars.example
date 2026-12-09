@@ -54,12 +54,6 @@ cognito = {
   refresh_token_validity_days   = 30
 }
 
-jwt = {
-  issuer             = "auction-kings-staging"
-  audience           = "auction-kings-staging"
-  expires_in_minutes = 60
-}
-
 cloudwatch = {
   log_retention_days = 7
 }

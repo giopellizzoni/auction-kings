@@ -17,6 +17,9 @@ public sealed class CognitoAuthenticationTests
         ClientIds = ["client-a"],
     };
 
+    private static readonly JwtOptions LocalOn = new() { Enabled = true };
+    private static readonly JwtOptions LocalOff = new();
+
     private static string UnsignedToken(string issuer) =>
         new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor { Issuer = issuer });
 
@@ -48,7 +51,7 @@ public sealed class CognitoAuthenticationTests
     [Fact]
     public void SelectScheme_sends_a_token_from_the_pool_to_Cognito()
     {
-        var scheme = AuthenticationSetup.SelectScheme(Request(UnsignedToken(Cognito.Issuer)), Cognito);
+        var scheme = AuthenticationSetup.SelectScheme(Request(UnsignedToken(Cognito.Issuer)), Cognito, LocalOn);
 
         Assert.Equal(AuthenticationSetup.CognitoScheme, scheme);
     }
@@ -58,7 +61,7 @@ public sealed class CognitoAuthenticationTests
     {
         var request = Request(path: "/hubs/auction", queryToken: UnsignedToken(Cognito.Issuer));
 
-        Assert.Equal(AuthenticationSetup.CognitoScheme, AuthenticationSetup.SelectScheme(request, Cognito));
+        Assert.Equal(AuthenticationSetup.CognitoScheme, AuthenticationSetup.SelectScheme(request, Cognito, LocalOn));
     }
 
     [Theory]
@@ -66,17 +69,28 @@ public sealed class CognitoAuthenticationTests
     [InlineData("https://cognito-idp.us-east-1.amazonaws.com/us-east-1_another-pool")]
     public void SelectScheme_sends_any_other_issuer_to_the_local_scheme(string issuer)
     {
-        Assert.Equal(AuthenticationSetup.LocalScheme, AuthenticationSetup.SelectScheme(Request(UnsignedToken(issuer)), Cognito));
+        Assert.Equal(AuthenticationSetup.LocalScheme, AuthenticationSetup.SelectScheme(Request(UnsignedToken(issuer)), Cognito, LocalOn));
+    }
+
+    [Theory]
+    [InlineData("auction-kings-dev")]
+    [InlineData("https://cognito-idp.us-east-1.amazonaws.com/us-east-1_another-pool")]
+    [InlineData("https://cognito-idp.us-east-1.amazonaws.com/us-east-1_pool")]
+    public void SelectScheme_sends_every_token_to_Cognito_when_the_local_scheme_is_off(string issuer)
+    {
+        Assert.Equal(AuthenticationSetup.CognitoScheme, AuthenticationSetup.SelectScheme(Request(UnsignedToken(issuer)), Cognito, LocalOff));
+        Assert.Equal(AuthenticationSetup.CognitoScheme, AuthenticationSetup.SelectScheme(Request(), Cognito, LocalOff));
+        Assert.Equal(AuthenticationSetup.CognitoScheme, AuthenticationSetup.SelectScheme(Request("not-a-jwt"), Cognito, LocalOff));
     }
 
     [Fact]
     public void SelectScheme_uses_the_local_scheme_without_a_readable_token_or_when_Cognito_is_off()
     {
-        Assert.Equal(AuthenticationSetup.LocalScheme, AuthenticationSetup.SelectScheme(Request(), Cognito));
-        Assert.Equal(AuthenticationSetup.LocalScheme, AuthenticationSetup.SelectScheme(Request("not-a-jwt"), Cognito));
+        Assert.Equal(AuthenticationSetup.LocalScheme, AuthenticationSetup.SelectScheme(Request(), Cognito, LocalOn));
+        Assert.Equal(AuthenticationSetup.LocalScheme, AuthenticationSetup.SelectScheme(Request("not-a-jwt"), Cognito, LocalOn));
         Assert.Equal(
             AuthenticationSetup.LocalScheme,
-            AuthenticationSetup.SelectScheme(Request(UnsignedToken(Cognito.Issuer)), new CognitoOptions()));
+            AuthenticationSetup.SelectScheme(Request(UnsignedToken(Cognito.Issuer)), new CognitoOptions(), LocalOn));
     }
 
     [Theory]
