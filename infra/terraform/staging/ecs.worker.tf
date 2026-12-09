@@ -48,7 +48,12 @@ resource "aws_ecs_service" "worker" {
   cluster         = aws_ecs_cluster.main.id
   task_definition = aws_ecs_task_definition.worker.arn
   desired_count   = var.ecs.worker_desired_count
-  launch_type     = "FARGATE"
+
+  # Spot, like the API (ADR-015).
+  capacity_provider_strategy {
+    capacity_provider = "FARGATE_SPOT"
+    weight            = 1
+  }
 
   # Public subnets with a public IP for outbound traffic through the Internet Gateway (no NAT Gateway, ADR-012).
   # The security group has no ingress rule, so nothing can connect to the task.
@@ -70,6 +75,8 @@ resource "aws_ecs_service" "worker" {
   lifecycle {
     ignore_changes = [task_definition]
   }
+
+  depends_on = [aws_ecs_cluster_capacity_providers.fargate]
 
   tags = merge(local.common_tags, {
     Name = "${local.name_prefix}-worker-service"

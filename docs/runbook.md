@@ -280,6 +280,8 @@ cd infra/terraform/staging
 terraform output -raw alb_url
 ```
 
+The API and the worker run on **Fargate Spot** (ADR-015): AWS may stop a task with a 2-minute warning and ECS starts another one, so a short `503` or a worker pause after an interruption is normal. To go back to regular Fargate, see "Going back to regular Fargate" in ADR-015.
+
 The load balancer's own DNS name (`alb_dns_name`) does not match the certificate, so use the hostname.
 
 **Get a token in staging:** staging signs users in through Cognito only; `POST /dev/token` is off there
