@@ -159,16 +159,28 @@ public sealed class JwtOptionsValidatorTests
         Assert.False(doc.RootElement.TryGetProperty("Jwt", out var jwt) && jwt.TryGetProperty("Secret", out _));
     }
 
+    private static string ApiSettingsFile(string fileName)
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            var candidate = Path.Combine(dir.FullName, "src", "services", "AuctionKings.API", fileName);
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        throw new FileNotFoundException($"{fileName} of the API project was not found above {AppContext.BaseDirectory}.");
+    }
+
     [Fact]
     public void DevelopmentSettings_ShouldEnableTheLocalScheme_AndTheBaseSettingsShouldNot()
     {
-        // Development needs it for /dev/token; every other environment must opt out by default.
-        var apiAssemblyDir = Path.GetDirectoryName(typeof(JwtOptions).Assembly.Location)!;
-
-        using var development = System.Text.Json.JsonDocument.Parse(
-            File.ReadAllText(Path.Combine(apiAssemblyDir, "appsettings.Development.json")));
-        using var baseline = System.Text.Json.JsonDocument.Parse(
-            File.ReadAllText(Path.Combine(apiAssemblyDir, "appsettings.json")));
+        // Development needs it for /dev/token; every other environment must opt out by default. Read the API's own
+        // files from the source tree: the test output folder also receives the worker's appsettings.*.json, and which
+        // project's copy wins depends on the platform.
+        using var development = System.Text.Json.JsonDocument.Parse(File.ReadAllText(ApiSettingsFile("appsettings.Development.json")));
+        using var baseline = System.Text.Json.JsonDocument.Parse(File.ReadAllText(ApiSettingsFile("appsettings.json")));
 
         Assert.True(development.RootElement.GetProperty("Jwt").GetProperty("Enabled").GetBoolean());
         Assert.False(baseline.RootElement.TryGetProperty("Jwt", out var jwt)
