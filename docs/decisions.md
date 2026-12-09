@@ -391,7 +391,7 @@ The role GitHub Actions deploys staging with (`auction-kings-staging-github-depl
 ### Limitations
 
 - A change to the deploy role, to the boundary or to the certificate needs an administrator and a local `apply` of the bootstrap root (`docs/runbook.md`, "Staging bootstrap"). A workload role that needs a permission the boundary lacks fails at apply time until the boundary is widened there.
-- The role can still change the trust policy, description and tags of any other `auction-kings-staging-*` role (those actions have no boundary condition). Such a role stays inside the boundary, and the three passable ones are the only ones a service can use.
+- The role cannot change the trust policy of a workload role after it is created (no `iam:UpdateAssumeRolePolicy`), so a trust change in Terraform needs an administrator. It can still change the description and add tags (`iam:UpdateRole`, `iam:TagRole`; the latter is needed to create a role with the provider's default tags), but not remove them. Those actions have no boundary condition; the role stays inside the boundary, and the three passable ones are the only ones a service can use.
 - Inside the boundary the role can read every secret under `/auction-kings/staging/`, as it could before.
 - The trust policy accepts every workflow of the repository (`repo:giopellizzoni/auction-kings:*`), not only the infra ones on `develop`. Narrowing it is a separate change.
 - The `dns` values are repeated in both roots' tfvars; the two must agree.

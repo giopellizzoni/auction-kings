@@ -436,12 +436,12 @@ resource "aws_iam_role_policy" "github_actions_iam" {
         Resource = "${local.role_arn_prefix}-*"
       },
       {
-        Sid    = "WorkloadRolesManage"
-        Effect = "Allow"
-        Action = [
-          "iam:DeleteRole", "iam:UpdateRole", "iam:UpdateAssumeRolePolicy",
-          "iam:TagRole", "iam:UntagRole",
-        ]
+        # No UpdateAssumeRolePolicy: the trust policy is written when the role is created and only an admin can change
+        # it later, so the deploy cannot open a role to another principal. TagRole stays because CreateRole with tags
+        # (the provider default_tags) needs it; UntagRole does not, and no policy of the account reads tags.
+        Sid      = "WorkloadRolesManage"
+        Effect   = "Allow"
+        Action   = ["iam:DeleteRole", "iam:UpdateRole", "iam:TagRole"]
         Resource = "${local.role_arn_prefix}-*"
       },
       {
