@@ -87,8 +87,10 @@ dotnet run --project src/workers/AuctionKings.BackgroundWorkers/AuctionKings.Bac
 
 No JWT signing key is committed to the repo. `setup-local-env.sh` generates a random
 `Jwt__Secret` (256 bits) into the git-ignored `.env.local`, and adds one to an existing
-`.env.local` that lacks it. If it is missing, empty, shorter than 32 bytes, or the old
-committed placeholder, the API refuses to start with a message that points back to the script.
+`.env.local` that lacks it. In Development the local token scheme is on (`Jwt:Enabled` in
+`appsettings.Development.json`), so if the secret is missing, empty, shorter than 32 bytes, or the old
+committed placeholder, the API refuses to start with a message that points back to the script. Every other
+environment leaves the scheme off, needs no secret, and accepts Cognito tokens only.
 
 ### Verify the stack is healthy
 

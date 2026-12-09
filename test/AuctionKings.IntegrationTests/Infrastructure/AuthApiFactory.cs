@@ -68,6 +68,7 @@ public sealed class AuthApiFactory : WebApplicationFactory<AuctionsController>, 
         builder.UseEnvironment("Development");
 
         // UseSetting feeds the host configuration, which Program.cs reads eagerly while building.
+        builder.UseSetting("Jwt:Enabled", "true");
         builder.UseSetting("Jwt:Secret", TestJwtSecret);
         builder.UseSetting("Jwt:Issuer", TestIssuer);
         builder.UseSetting("Jwt:Audience", TestAudience);

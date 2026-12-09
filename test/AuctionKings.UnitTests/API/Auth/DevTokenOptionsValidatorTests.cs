@@ -8,11 +8,30 @@ public sealed class DevTokenOptionsValidatorTests
 {
     private static readonly string ValidKey = new('k', DevTokenOptionsValidator.MinimumKeyBytes);
 
-    private static DevTokenOptionsValidator ValidatorFor(string environmentName)
+    private static DevTokenOptionsValidator ValidatorFor(string environmentName, bool localSchemeEnabled = true)
     {
         var environment = Substitute.For<IHostEnvironment>();
         environment.EnvironmentName.Returns(environmentName);
-        return new DevTokenOptionsValidator(environment);
+        return new DevTokenOptionsValidator(
+            environment, Microsoft.Extensions.Options.Options.Create(new JwtOptions { Enabled = localSchemeEnabled }));
+    }
+
+    [Fact]
+    public void Enabled_endpoint_fails_startup_when_the_local_scheme_is_off()
+    {
+        // The endpoint signs tokens with the local scheme's key; without the scheme they could not be accepted.
+        var result = ValidatorFor("Development", localSchemeEnabled: false).Validate(null, Options(enabled: true, key: null));
+
+        Assert.True(result.Failed);
+        Assert.Contains("'Jwt:Enabled'", result.FailureMessage);
+    }
+
+    [Fact]
+    public void Disabled_endpoint_does_not_care_about_the_local_scheme()
+    {
+        var result = ValidatorFor("Staging", localSchemeEnabled: false).Validate(null, Options(enabled: false, key: null));
+
+        Assert.True(result.Succeeded);
     }
 
     private static DevTokenOptions Options(bool enabled, string? key) =>
