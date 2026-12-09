@@ -359,8 +359,8 @@ Terraform reads its values from the committed, secret-free `infra/terraform/stag
 ### Staging bootstrap (admin, once)
 
 `infra/terraform/staging-bootstrap` holds what the workflows must not be able to change (ADR-014): the GitHub
-Actions deploy role and its policies, the permissions boundary of the workload roles, and the API's ACM
-certificate with its DNS validation record. **Only an administrator applies it, from a workstation, with their own
+Actions deploy role and its policies, the three workload roles (ECS execution, ECS task, Cognito post-confirmation
+Lambda) with their permissions boundary, and the API's ACM certificate with its DNS validation record. **Only an administrator applies it, from a workstation, with their own
 AWS credentials. No workflow does.** Its state is in the same bucket, under `staging-bootstrap/`.
 
 ```bash
@@ -372,14 +372,14 @@ terraform output deploy_role_arn   # the value of the AWS_STAGING_DEPLOY_ROLE_AR
 ```
 
 - **First run:** the plan imports the deploy role and its twelve inline policies that already exist in AWS, rewrites
-  them to the new permissions and creates the boundary, the DNS policy and the certificate. The apply waits until ACM
+  them to the new permissions and creates the workload roles, the boundary, the DNS policy and the certificate. The apply waits until ACM
   has issued the certificate (usually a few minutes). Check that it is `ISSUED`:
   `aws acm list-certificates --certificate-statuses ISSUED --query "CertificateSummaryList[?DomainName=='staging-api.pellizzonicode.com']"`.
-- **Run it again when:** the deploy role needs a different permission, a workload role needs a permission the
-  boundary lacks, or the hostname or zone changes (change `dns` in both `terraform.staging.tfvars` files and
+- **Run it again when:** the deploy role or a workload role needs a different permission (for a workload role,
+  change its policy in `iam.workload-roles.tf` and the boundary), or the hostname or zone changes (change `dns` in both `terraform.staging.tfvars` files and
   `API_HOSTNAME` in `deploy-staging.yml`). A change to the staging root that needs a new AWS permission fails with
   `AccessDenied` until you do.
-- **Not needed** after a teardown or a provisioning: neither touches this root, so the role, the boundary and the
+- **Not needed** after a teardown or a provisioning: neither touches this root, so the roles, the boundary and the
   certificate are still there.
 - A hostname change issues a new certificate and leaves the old one in ACM; delete it yourself when staging no
   longer uses it. Neither `prevent_destroy` nor the deploy role would delete it.
@@ -398,13 +398,12 @@ Run **Actions → Infrastructure – Staging Destroy → Run workflow** and type
 
 1. runs `terraform destroy` on everything in the staging state: ECS, ALB, the API's DNS alias, VPC, RDS
    (no final snapshot — the data is gone), ElastiCache, SQS, Secrets Manager (no recovery window), log groups,
-   Cognito, the workload roles. The deploy role and the certificate are in the bootstrap root, so the destroy
-   cannot reach them;
+   Cognito. The IAM roles and the certificate are in the bootstrap root, so the destroy cannot reach them;
 2. fails if an ECS cluster, load balancer, RDS instance, ElastiCache group, NAT gateway, Elastic IP or VPC
    of the project is still there. Staging creates no NAT gateway or Elastic IP (ADR-012); those two checks
    catch leftovers from earlier setups.
 
-What remains costs nothing or a few cents a month: the bootstrap root (deploy role, workload boundary, API
+What remains costs nothing or a few cents a month: the bootstrap root (IAM roles, workload boundary, API
 certificate), the GitHub OIDC provider, the `auction-kings-terraform-state` S3 bucket and the
 `auction-kings-terraform-locks` DynamoDB table. The domain's Route 53 hosted zone is not part of staging: it
 stays, with its own monthly charge.
@@ -430,7 +429,7 @@ aws dynamodb delete-table --table-name auction-kings-terraform-locks --region us
 ```
 
 After a complete wipe, provisioning again means recreating the state bucket, lock table and OIDC provider by hand,
-then applying the bootstrap root (its role and certificate no longer exist, so nothing is imported: the plan
+then applying the bootstrap root (its roles and certificate no longer exist, so nothing is imported: the plan
 creates everything).
 
 ---

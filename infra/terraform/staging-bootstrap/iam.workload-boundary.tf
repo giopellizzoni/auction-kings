@@ -1,13 +1,13 @@
 # ----- Permissions boundary of the workload roles -----
-# A boundary is a ceiling: a role that carries it can do only what both its own policies and this one allow. The
-# deploy role may create roles and write their policies only with this boundary attached (iam.deploy-role.tf), so
-# whatever it puts in such a role, the role still cannot reach IAM, STS, Organizations or anything outside this list.
+# A boundary is a ceiling: a role that carries it can do only what both its own policies and this one allow. The three
+# workload roles (iam.workload-roles.tf) carry it, so a mistake in their policies still cannot reach IAM, STS,
+# Organizations or anything outside this list.
 #
-# The list is the union of what the three workload roles of the staging root need today:
+# The list is the union of what the three roles need today:
 #   ecs-execution            AmazonECSTaskExecutionRolePolicy (ECR pull, log writes) + read of the staging secrets
 #   ecs-task                 the bid-events queues
 #   cognito-post-confirmation  add a user to a group of the pool, write its own logs
-# A new permission for a workload role is added here first (apply this root), then to the role in the staging root.
+# A new permission for a workload role goes both here and in the role's policy.
 
 resource "aws_iam_policy" "workload_boundary" {
   name        = local.workload_boundary_name

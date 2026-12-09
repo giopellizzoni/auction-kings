@@ -29,7 +29,7 @@ resource "aws_sqs_queue_policy" "bid_events" {
       {
         Sid       = "AllowEcsTaskRole"
         Effect    = "Allow"
-        Principal = { AWS = aws_iam_role.ecs_task.arn }
+        Principal = { AWS = local.ecs_task_role_arn }
         Action    = ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"]
         Resource  = aws_sqs_queue.bid_events.arn
       }

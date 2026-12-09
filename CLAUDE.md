@@ -87,7 +87,7 @@ Clean Architecture: `API → Application → Domain ← Infrastructure`
 | Lambda              | Cognito post-confirmation trigger: new accounts join `Bidder` (Python 3.13)   |
 | Secrets Manager     | DB password, Redis AUTH token, MediatR license (created empty; value set out of band, see `docs/runbook.md` §7) |
 | CloudWatch Logs     | Container logs under `/ecs/auction-kings-staging-*`                       |
-| IAM (OIDC)          | GitHub Actions deploy role (in `infra/terraform/staging-bootstrap`, applied by an admin only, ADR-014) + workload roles under a permissions boundary — no long-lived keys |
+| IAM (OIDC)          | GitHub Actions deploy role (in `infra/terraform/staging-bootstrap`, applied by an admin only, ADR-014) + workload roles under a permissions boundary (same root; the deploy role can pass them, never create or change a role) — no long-lived keys |
 
 ### Production Roadmap (v2.0 — not yet built)
 
@@ -109,7 +109,7 @@ GitHub Actions workflows in `.github/workflows/`:
 - `ci.yml` — build + tests on PR/push, plus a Docker image build (nothing pushed)
 - `docker-publish.yml` — build and push API/Worker images (`ghcr.io/<owner>/<repo>-api|worker`)
 - `infra-staging.yml` — Terraform plan/apply for staging (reads the committed, secret-free `terraform.staging.tfvars`)
-- `infra-staging-destroy.yml` — full staging teardown (type `destroy-staging` to confirm); keeps the bootstrap root (deploy role, boundary, API certificate) and the state backend, see `docs/runbook.md` §7
+- `infra-staging-destroy.yml` — full staging teardown (type `destroy-staging` to confirm); keeps the bootstrap root (IAM roles, boundary, API certificate) and the state backend, see `docs/runbook.md` §7
 - `deploy-staging.yml` — deploy to ECS Fargate staging (GitHub OIDC, no long-lived keys)
 
 No workflow applies `infra/terraform/staging-bootstrap`: an administrator does, once and on permission changes (`docs/runbook.md` §7, "Staging bootstrap").

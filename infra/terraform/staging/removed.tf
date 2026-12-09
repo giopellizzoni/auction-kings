@@ -1,4 +1,4 @@
-# The deploy role, its inline policies and the API certificate moved to infra/terraform/staging-bootstrap (ADR-014).
+# The IAM roles with their policies and the API certificate moved to infra/terraform/staging-bootstrap (ADR-014).
 # These blocks drop them from this root's state WITHOUT destroying them in AWS, in case an older state still holds
 # them. With a state that no longer has them, they do nothing; delete the file once every state has been through
 # one apply of this configuration.
@@ -124,6 +124,55 @@ removed {
 
 removed {
   from = aws_route53_record.api_certificate_validation
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = aws_iam_role.ecs_execution
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = aws_iam_role_policy_attachment.ecs_execution_managed
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = aws_iam_role_policy.ecs_execution_secrets
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = aws_iam_role.ecs_task
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = aws_iam_role_policy.ecs_task_sqs
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = aws_iam_role.cognito_post_confirmation
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = aws_iam_role_policy.cognito_post_confirmation
   lifecycle {
     destroy = false
   }

@@ -10,47 +10,6 @@ data "archive_file" "cognito_post_confirmation" {
   excludes    = ["__pycache__"]
 }
 
-resource "aws_iam_role" "cognito_post_confirmation" {
-  name                 = local.post_confirmation_function_name
-  permissions_boundary = local.workload_boundary_arn
-
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect    = "Allow"
-      Principal = { Service = "lambda.amazonaws.com" }
-      Action    = "sts:AssumeRole"
-    }]
-  })
-
-  tags = merge(local.common_tags, {
-    Name = local.post_confirmation_function_name
-  })
-}
-
-resource "aws_iam_role_policy" "cognito_post_confirmation" {
-  name = "add-user-to-default-group"
-  role = aws_iam_role.cognito_post_confirmation.id
-
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Sid      = "AddToGroup"
-        Effect   = "Allow"
-        Action   = "cognito-idp:AdminAddUserToGroup"
-        Resource = aws_cognito_user_pool.users.arn
-      },
-      {
-        Sid      = "Logs"
-        Effect   = "Allow"
-        Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
-        Resource = "${aws_cloudwatch_log_group.cognito_post_confirmation.arn}:*"
-      }
-    ]
-  })
-}
-
 resource "aws_cloudwatch_log_group" "cognito_post_confirmation" {
   name              = "/aws/lambda/${local.post_confirmation_function_name}"
   retention_in_days = var.cloudwatch.log_retention_days
@@ -62,7 +21,7 @@ resource "aws_cloudwatch_log_group" "cognito_post_confirmation" {
 
 resource "aws_lambda_function" "cognito_post_confirmation" {
   function_name = local.post_confirmation_function_name
-  role          = aws_iam_role.cognito_post_confirmation.arn
+  role          = local.cognito_post_confirmation_role_arn
   runtime       = "python3.13"
   handler       = "handler.handler"
 

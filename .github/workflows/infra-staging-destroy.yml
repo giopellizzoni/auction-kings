@@ -14,14 +14,13 @@
 # What it removes: everything in the staging Terraform state — ECS
 # cluster/services, ALB, the API's DNS alias, VPC, RDS (no final
 # snapshot), ElastiCache, SQS, Secrets Manager secrets (no recovery
-# window), CloudWatch log groups, the Cognito pool and the workload IAM
-# roles.
+# window), CloudWatch log groups and the Cognito pool.
 #
 # What it keeps (free or near-free, needed to provision again):
 #   • everything in infra/terraform/staging-bootstrap: the GitHub Actions
-#     deploy role (the identity this workflow runs as), the permissions
-#     boundary of the workload roles and the API's TLS certificate. They
-#     are not in this state, so the destroy cannot reach them.
+#     deploy role (the identity this workflow runs as), the workload IAM
+#     roles and their permissions boundary, and the API's TLS certificate.
+#     They are not in this state, so the destroy cannot reach them.
 #   • the S3 state bucket, the DynamoDB lock table, the GitHub OIDC
 #     provider and the domain's Route 53 hosted zone (all created
 #     outside the staging Terraform configuration).
@@ -129,7 +128,7 @@ jobs:
           {
             echo "### Staging destroyed"
             echo ""
-            echo "Kept (staging-bootstrap): deploy role \`${NAME_PREFIX}-github-deploy\`, workload boundary,"
+            echo "Kept (staging-bootstrap): deploy role \`${NAME_PREFIX}-github-deploy\`, workload roles and boundary,"
             echo "API certificate. Also kept: S3 state bucket, DynamoDB lock table, GitHub OIDC provider."
             echo ""
             echo "To bring staging back: set the MediatR license secret value, then run"

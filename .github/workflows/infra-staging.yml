@@ -19,7 +19,7 @@
 #   1. S3 backend configured in infra/terraform/staging/main.tf
 #   2. AWS_STAGING_DEPLOY_ROLE_ARN secret set (OIDC role with Terraform perms)
 #   3. infra/terraform/staging-bootstrap applied once by an administrator (docs/runbook.md, "Staging bootstrap"):
-#      it owns the deploy role, the permissions boundary of the workload roles and the API certificate. This
+#      it owns the deploy role, the workload roles with their permissions boundary and the API certificate. This
 #      workflow cannot change any of them, and its plan fails if the certificate is missing.
 # ──────────────────────────────────────────────────────────────
 

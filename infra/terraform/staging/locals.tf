@@ -10,9 +10,12 @@ locals {
   public_cidrs  = var.vpc.public_subnets
   private_cidrs = var.vpc.private_subnets
 
-  # Permissions boundary of every role this configuration creates. The policy belongs to infra/terraform/staging-bootstrap;
-  # its ARN is built from the name it is given there, so this root needs no remote state of that one.
-  workload_boundary_arn = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/${local.name_prefix}-workload-boundary"
+  # The workload roles belong to infra/terraform/staging-bootstrap; their ARNs are built from the names they are given
+  # there, so this root needs no remote state of that one.
+  role_arn_prefix                    = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/${local.name_prefix}"
+  ecs_execution_role_arn             = "${local.role_arn_prefix}-ecs-execution"
+  ecs_task_role_arn                  = "${local.role_arn_prefix}-ecs-task"
+  cognito_post_confirmation_role_arn = "${local.role_arn_prefix}-cognito-post-confirmation"
 
   # Build the PostgreSQL connection string from RDS outputs.
   db_connection_string = "Host=${aws_db_instance.postgres.address};Port=${aws_db_instance.postgres.port};Database=${var.rds.name};Username=${var.rds.username};Password=${random_password.db.result};SSL Mode=Require;Trust Server Certificate=true"

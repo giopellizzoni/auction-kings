@@ -310,7 +310,8 @@ resource "aws_iam_role_policy" "github_actions_secrets" {
         "secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue",
         "secretsmanager:PutSecretValue", "secretsmanager:UpdateSecret",
         "secretsmanager:TagResource", "secretsmanager:UntagResource",
-        "secretsmanager:GetResourcePolicy", "secretsmanager:PutResourcePolicy", "secretsmanager:DeleteResourcePolicy",
+        # Read only: writing a resource policy would share a secret with an outside principal.
+        "secretsmanager:GetResourcePolicy",
       ]
       Resource = "arn:aws:secretsmanager:${var.aws_region}:${local.account_id}:secret:/auction-kings/${var.environment}/*"
     }]
@@ -409,14 +410,12 @@ resource "aws_iam_role_policy" "github_actions_lambda" {
   })
 }
 
-# -- IAM: the workload roles, and nothing that can raise the deploy role itself --
+# -- IAM: pass the workload roles, and write no role at all --
 #
-# Three layers keep the deploy role from escalating (issue #240):
-#   1. It can create roles and attach policies only when the role carries the workload boundary, which caps what
-#      any such role can ever do (iam.workload-boundary.tf).
-#   2. It can pass a role to a service only for the three workload roles.
-#   3. Explicit denies, which beat every allow: no IAM write on itself, no change to the boundary or to its own
-#      managed policy, and the boundary can never be removed from a role.
+# The deploy role cannot create or change any role. IAM has no condition on the trust policy that CreateRole receives,
+# so a deploy allowed to create roles could create one that an outside principal assumes (issue #240). The workload
+# roles are defined in this root (iam.workload-roles.tf); the deploy only hands them to ECS and Lambda. The explicit
+# denies, which beat every allow, keep it that way whatever else is ever attached to the role.
 
 resource "aws_iam_role_policy" "github_actions_iam" {
   name = "iam-roles"
@@ -426,53 +425,7 @@ resource "aws_iam_role_policy" "github_actions_iam" {
     Version = "2012-10-17"
     Statement = [
       {
-        Sid    = "WorkloadRolesRead"
-        Effect = "Allow"
-        Action = [
-          "iam:GetRole", "iam:ListRoleTags",
-          "iam:GetRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies",
-          "iam:ListInstanceProfilesForRole",
-        ]
-        Resource = "${local.role_arn_prefix}-*"
-      },
-      {
-        # No UpdateAssumeRolePolicy: the trust policy is written when the role is created and only an admin can change
-        # it later, so the deploy cannot open a role to another principal. TagRole stays because CreateRole with tags
-        # (the provider default_tags) needs it; UntagRole does not, and no policy of the account reads tags.
-        Sid      = "WorkloadRolesManage"
-        Effect   = "Allow"
-        Action   = ["iam:DeleteRole", "iam:UpdateRole", "iam:TagRole"]
-        Resource = "${local.role_arn_prefix}-*"
-      },
-      {
-        # iam:PermissionsBoundary is the boundary on the request (CreateRole, PutRolePermissionsBoundary) or the one
-        # already on the target role (the policy actions). A role without it cannot be created or changed here.
-        Sid    = "WorkloadRolesWithBoundary"
-        Effect = "Allow"
-        Action = [
-          "iam:CreateRole", "iam:PutRolePermissionsBoundary",
-          "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:DetachRolePolicy",
-        ]
-        Resource = "${local.role_arn_prefix}-*"
-        Condition = {
-          StringEquals = { "iam:PermissionsBoundary" = local.workload_boundary_arn }
-        }
-      },
-      {
-        Sid      = "WorkloadRolesAttachManaged"
-        Effect   = "Allow"
-        Action   = "iam:AttachRolePolicy"
-        Resource = "${local.role_arn_prefix}-*"
-        Condition = {
-          StringEquals = {
-            "iam:PermissionsBoundary" = local.workload_boundary_arn
-            "iam:PolicyARN"           = ["arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"]
-          }
-        }
-      },
-      {
-        # No role can be passed to a service apart from these three, so a role the deploy creates by itself is
-        # never usable by ECS or Lambda.
+        # No other role can be passed to a service.
         Sid      = "PassWorkloadRoles"
         Effect   = "Allow"
         Action   = "iam:PassRole"
@@ -494,6 +447,14 @@ resource "aws_iam_role_policy" "github_actions_iam" {
             ]
           }
         }
+      },
+      {
+        # CreateRole and UpdateAssumeRolePolicy are the two ways to write a trust policy. Service-linked roles use
+        # another action, and their trust is fixed by AWS.
+        Sid      = "DenyWritingTrustPolicies"
+        Effect   = "Deny"
+        Action   = ["iam:CreateRole", "iam:UpdateAssumeRolePolicy"]
+        Resource = "*"
       },
       {
         # Wildcards on purpose: whatever IAM adds later under these verbs stays denied on this role.

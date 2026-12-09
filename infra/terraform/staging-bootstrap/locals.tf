@@ -7,7 +7,7 @@ locals {
   # The GitHub OIDC provider exists outside Terraform; only its ARN is needed, for the trust policy.
   github_oidc_provider_arn = "arn:aws:iam::${local.account_id}:oidc-provider/token.actions.githubusercontent.com"
 
-  # Every role the staging root creates is named ${name_prefix}-*. These three are the ones it passes to a service.
+  # The three workload roles of iam.workload-roles.tf, the only ones the deploy role can pass to a service.
   # The staging root builds the same ARNs from the same names (locals.tf there).
   role_arn_prefix = "arn:aws:iam::${local.account_id}:role/${local.name_prefix}"
   workload_role_arns = [

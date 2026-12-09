@@ -382,7 +382,7 @@ See the [Runbook](runbook.md) for operational commands, health check details, an
 
 ## 11. AWS Staging Architecture
 
-The staging environment is provisioned with Terraform (`infra/terraform/staging/`) and deployed via GitHub Actions OIDC. The deploy role, the permissions boundary of the workload roles and the API certificate are in a separate root, `infra/terraform/staging-bootstrap/`, applied by an administrator only (ADR-014). It consists of:
+The staging environment is provisioned with Terraform (`infra/terraform/staging/`) and deployed via GitHub Actions OIDC. The deploy role, the workload roles with their permissions boundary and the API certificate are in a separate root, `infra/terraform/staging-bootstrap/`, applied by an administrator only (ADR-014). It consists of:
 
 ```
 ALB (public subnets, HTTPS :443 at staging-api.pellizzonicode.com; HTTP :80 only redirects)
