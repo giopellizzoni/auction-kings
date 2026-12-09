@@ -34,7 +34,6 @@ AuctionKings is a real-time auction platform built with .NET 10 / ASP.NET Core 1
 | Worker-to-API real-time | Redis Stream relay (ADR-011) |
 | Event delivery | Transactional Outbox → AWS SQS |
 | Auth (current) | Amazon Cognito RS256 access tokens; a local HS256 scheme exists in Development only (ADR-006) |
-| Auth (roadmap) | AWS Cognito (RS256) |
 | Logging | Serilog — structured JSON |
 | Background workers | .NET Worker Service |
 | Local infra | Docker (PostgreSQL, Redis, LocalStack, Moto, Prometheus, Grafana) |
@@ -292,11 +291,9 @@ PostgreSQL's `xmin` was the original choice (ADR-001) but is not used: Npgsql 10
 
 Cognito is the identity provider (see the README, "Authenticating with Cognito"). Beside it the API has a local HS256 scheme for `/dev/token` and the tests: it exists only when `Jwt:Enabled` is true, which the API refuses outside Development, so deployed environments have no shared signing secret (ADR-006). When it is on, the key comes from `Jwt:Secret` (at least 32 bytes, never committed). The `sub` claim carries the user ID, and the policies are `Bidder` and `Admin`. SignalR clients that cannot set headers on a WebSocket pass the token as the `access_token` query parameter, which is read only for paths under `/hubs`.
 
-### JWT Authentication (roadmap — AWS Cognito)
+### Cognito extensions (roadmap)
 
-RS256 tokens issued by Cognito User Pools. See [cognito-integration.md](cognito-integration.md) for the full migration guide. **None of this is implemented yet.** The local Moto stack provisions a Cognito pool for experiments, but the API validates only its own HS256 tokens.
-
-The planned Cognito auth layer adds:
+Cognito sign-in and RS256 token validation are implemented (above). [cognito-integration.md](cognito-integration.md) keeps the original migration plan, with a status note at its top. The extensions below are **not implemented yet**:
 - **Token revocation:** `RedisTokenBlacklistService` checks the `jti` claim against a Redis key per revoked token. `RevokeAllUserTokensAsync` stores a `revoke_before` timestamp per user for global sign-out.
 - **Claim enrichment:** On token validation, the user profile is fetched and `reputation`, `is_verified`, and `total_bids` claims are added to the principal.
 - **Authorization policies:** `CanBid` (email verified + minimum reputation score), `CanCreateAuction`, and `HighValueBid` (MFA or KYC required for bids above $10,000) — enforced via `IAuthorizationHandler`.

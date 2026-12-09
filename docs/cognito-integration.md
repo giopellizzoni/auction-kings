@@ -11,13 +11,13 @@
 
 ## Overview
 
-AuctionKings currently uses locally-generated JWTs (HMAC-SHA256, symmetric key) for authentication. This document describes how to replace that with **AWS Cognito User Pools** — an OAuth 2.0 / OpenID Connect identity provider that issues RS256-signed JWTs verified against Cognito's public JWKS endpoint.
+AuctionKings originally used locally generated JWTs (HMAC-SHA256, symmetric key) for authentication; today they exist only in Development (`Jwt:Enabled`, ADR-006) and Cognito is the identity provider. This document is the original plan to replace them with **AWS Cognito User Pools** — an OAuth 2.0 / OpenID Connect identity provider that issues RS256-signed JWTs verified against Cognito's public JWKS endpoint.
 
 The migration is backward-compatible at the ASP.NET Core middleware level: the only change is swapping the token validation source (local secret → remote JWKS). Policies, claims, and controller attributes remain untouched.
 
 ---
 
-## Current Architecture
+## Original Architecture (now the Development-only local scheme)
 
 ```mermaid
 sequenceDiagram
@@ -39,7 +39,7 @@ sequenceDiagram
 
 **Key files:**
 
-- [`src/services/AuctionKings.API/Auth/JwtOptions.cs`](../src/services/AuctionKings.API/Auth/JwtOptions.cs) — `Jwt:Secret`, `Jwt:Issuer`, `Jwt:Audience`
+- [`src/services/AuctionKings.API/Auth/JwtOptions.cs`](../src/services/AuctionKings.API/Auth/JwtOptions.cs) — `Jwt:Enabled`, `Jwt:Secret`, `Jwt:Issuer`, `Jwt:Audience` (all but `Enabled` matter only in Development)
 - [`src/services/AuctionKings.API/Auth/JwtTokenGenerator.cs`](../src/services/AuctionKings.API/Auth/JwtTokenGenerator.cs) — local HS256 token generator (dev only)
 - [`src/services/AuctionKings.API/Auth/Policies.cs`](../src/services/AuctionKings.API/Auth/Policies.cs) — `Bidder` / `Admin` policy constants
 - [`src/services/AuctionKings.API/Program.cs`](../src/services/AuctionKings.API/Program.cs) — `AddJwtBearer` with `TokenValidationParameters`
@@ -270,10 +270,7 @@ To verify the integration without full prod deployment:
 | Key rotation      | Manual                       | Automatic (Cognito rotates keys; JWKS discovery handles it) |
 | User management   | None (tokens for any GUID)   | Full user lifecycle, MFA, password reset                    |
 | Token revocation  | Not supported                | Supported via global sign-out                               |
-| Secrets in config | Yes (`Jwt:Secret`)           | No (only public UserPoolId + ClientId) it)                  |
-| User management   | None (tokens for any GUID)   | Full user lifecycle, MFA, password reset                    |
-| Token revocation  | Not supported                | Supported via global sign-out                               |
-| Secrets in config | Yes (`Jwt:Secret`)           | No (only public UserPoolId + ClientId)                      |
+| Secrets in config | Yes (`Jwt:Secret`, Development only) | No (only public UserPoolId + ClientId)              |
 
 ---
 
