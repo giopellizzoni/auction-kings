@@ -37,6 +37,9 @@ public sealed class AuthApiFactory : WebApplicationFactory<AuctionsController>, 
     /// <summary>Cognito emulator whose pool the host trusts (Moto, as in docker-compose.infra.yml).</summary>
     internal MotoCognito Cognito { get; } = new();
 
+    /// <summary>Connection string of the Postgres container the host under test uses.</summary>
+    internal string PostgresConnectionString => _postgres.GetConnectionString();
+
     /// <summary>Connection string of the Redis container the host under test uses.</summary>
     internal string RedisConnectionString => _redis.GetConnectionString();
 

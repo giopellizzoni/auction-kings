@@ -90,6 +90,7 @@ public sealed class WorkerStartupValidationTests
     [InlineData("AuctionActivationWorker:BatchSize", "-5")]
     [InlineData("CleanupWorker:IntervalHours", "0")]
     [InlineData("CleanupWorker:OutboxRetentionDays", "0")]
+    [InlineData("CleanupWorker:RetryDelaySeconds", "0")]
     public void NonPositiveWorkerSetting_FailsAndNamesTheKey(string key, string value)
     {
         var settings = ValidSettings();

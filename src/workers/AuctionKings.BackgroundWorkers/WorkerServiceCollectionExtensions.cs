@@ -70,6 +70,7 @@ internal static class WorkerServiceCollectionExtensions
             [
                 Check.Positive(CleanupWorkerOptions.SectionName, nameof(o.IntervalHours), o.IntervalHours),
                 Check.Positive(CleanupWorkerOptions.SectionName, nameof(o.OutboxRetentionDays), o.OutboxRetentionDays),
+                Check.Positive(CleanupWorkerOptions.SectionName, nameof(o.RetryDelaySeconds), o.RetryDelaySeconds),
             ]
         );
 

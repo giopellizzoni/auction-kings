@@ -79,11 +79,8 @@ builder
     .BindConfiguration(JwtOptions.SectionName)
     .ValidateOnStart();
 
-var jwtOptions =
-    builder.Configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>()
-    ?? throw new InvalidOperationException(
-        $"'{JwtOptions.SectionName}' configuration section is missing."
-    );
+// Absent outside Development (only appsettings.Development.json and local env vars have it): the default is disabled.
+var jwtOptions = builder.Configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>() ?? new JwtOptions();
 
 // Validate eagerly: the signing key is built below, and a bad secret should fail here with an
 // actionable message rather than as IDX10703 on the first request.
