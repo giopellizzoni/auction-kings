@@ -86,6 +86,20 @@ internal static class WorkerServiceCollectionExtensions
         return services;
     }
 
+    /// <summary>
+    /// The workers, behind the schema gate. The order matters: the host starts hosted services one at a time.
+    /// </summary>
+    public static IServiceCollection AddBackgroundWorkers(this IServiceCollection services)
+    {
+        services.AddHostedService<DatabaseSchemaGate>();
+        services.AddHostedService<OutboxProcessor>();
+        services.AddHostedService<AuctionCloseWorker>();
+        services.AddHostedService<AuctionActivationWorker>();
+        services.AddHostedService<CleanupExpiredDataWorker>();
+
+        return services;
+    }
+
     private static void AddValidated<TOptions>(
         IServiceCollection services,
         IConfiguration configuration,
