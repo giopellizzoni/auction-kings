@@ -70,6 +70,7 @@ internal static class WorkerServiceCollectionExtensions
             [
                 Check.Positive(CleanupWorkerOptions.SectionName, nameof(o.IntervalHours), o.IntervalHours),
                 Check.Positive(CleanupWorkerOptions.SectionName, nameof(o.OutboxRetentionDays), o.OutboxRetentionDays),
+                Check.Positive(CleanupWorkerOptions.SectionName, nameof(o.RetryDelaySeconds), o.RetryDelaySeconds),
             ]
         );
 
@@ -81,6 +82,20 @@ internal static class WorkerServiceCollectionExtensions
             SqsOptions.SectionName,
             o => [Check.Required(SqsOptions.SectionName, nameof(o.BidQueueUrl), o.BidQueueUrl)]
         );
+
+        return services;
+    }
+
+    /// <summary>
+    /// The workers, behind the schema gate. The order matters: the host starts hosted services one at a time.
+    /// </summary>
+    public static IServiceCollection AddBackgroundWorkers(this IServiceCollection services)
+    {
+        services.AddHostedService<DatabaseSchemaGate>();
+        services.AddHostedService<OutboxProcessor>();
+        services.AddHostedService<AuctionCloseWorker>();
+        services.AddHostedService<AuctionActivationWorker>();
+        services.AddHostedService<CleanupExpiredDataWorker>();
 
         return services;
     }

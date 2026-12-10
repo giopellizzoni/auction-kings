@@ -1,5 +1,6 @@
 using AuctionKings.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using Testcontainers.PostgreSql;
 
 namespace AuctionKings.IntegrationTests.Infrastructure;
@@ -13,6 +14,17 @@ public sealed class PostgreSqlFixture : IAsyncLifetime
         .Build();
 
     public string ConnectionString => _container.GetConnectionString();
+
+    /// <summary>A new database with no tables at all, as RDS hands it to a first deploy.</summary>
+    public async Task<string> CreateEmptyDatabaseAsync()
+    {
+        var name = $"empty_{Guid.NewGuid():N}";
+        await using var context = CreateDbContext();
+        // The name is generated above and an identifier cannot be a parameter.
+        var sql = $"CREATE DATABASE {name}";
+        await context.Database.ExecuteSqlRawAsync(sql);
+        return new NpgsqlConnectionStringBuilder(ConnectionString) { Database = name }.ConnectionString;
+    }
 
     public AuctionDbContext CreateDbContext()
     {

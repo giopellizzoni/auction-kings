@@ -11,6 +11,9 @@ public sealed class CleanupWorkerOptions
     public const string SectionName = "CleanupWorker";
     public int IntervalHours { get; init; } = 1;
     public int OutboxRetentionDays { get; init; } = 7;
+
+    /// <summary>Wait after a failed cycle, much shorter than <see cref="IntervalHours"/>.</summary>
+    public int RetryDelaySeconds { get; init; } = 60;
 }
 
 public sealed partial class CleanupExpiredDataWorker : BackgroundService
@@ -33,8 +36,20 @@ public sealed partial class CleanupExpiredDataWorker : BackgroundService
     {
         while (!stoppingToken.IsCancellationRequested)
         {
-            await CleanupAsync(stoppingToken);
-            await Task.Delay(TimeSpan.FromHours(_options.IntervalHours), stoppingToken);
+            var delay = TimeSpan.FromHours(_options.IntervalHours);
+
+            try
+            {
+                await CleanupAsync(stoppingToken);
+            }
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            {
+                // E.g. the tables do not exist yet: the API is the one that migrates. Letting it escape stops the host.
+                delay = TimeSpan.FromSeconds(_options.RetryDelaySeconds);
+                LogUnexpectedLoopError(_logger, ex, _options.RetryDelaySeconds);
+            }
+
+            await Task.Delay(delay, stoppingToken);
         }
     }
 
@@ -62,4 +77,7 @@ public sealed partial class CleanupExpiredDataWorker : BackgroundService
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Deleted {Count} old outbox message(s).")]
     private static partial void LogOutboxMessagesDeleted(ILogger logger, int count);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Cleanup failed. Retrying in {Seconds} second(s).")]
+    private static partial void LogUnexpectedLoopError(ILogger logger, Exception ex, int seconds);
 }
