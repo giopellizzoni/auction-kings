@@ -378,13 +378,12 @@ terraform output deploy_role_arn   # the value of the AWS_STAGING_DEPLOY_ROLE_AR
   has issued the certificate (usually a few minutes). Check that it is `ISSUED`:
   `aws acm list-certificates --certificate-statuses ISSUED --query "CertificateSummaryList[?DomainName=='staging-api.pellizzonicode.com']"`.
 - **Run it again when:** the deploy role or a workload role needs a different permission (for a workload role,
-  change its policy in `iam.workload-roles.tf` and the boundary), or the hostname or zone changes (change `dns` in both `terraform.staging.tfvars` files and
-  `API_HOSTNAME` in `deploy-staging.yml`). A change to the staging root that needs a new AWS permission fails with
+  change its policy in `iam.workload-roles.tf` and the boundary), or the zone changes (change `dns` in both
+  `terraform.staging.tfvars` files). A change to the staging root that needs a new AWS permission fails with
   `AccessDenied` until you do.
 - **Not needed** after a teardown or a provisioning: neither touches this root, so the roles, the boundary and the
   certificate are still there.
-- A hostname change issues a new certificate and leaves the old one in ACM; delete it yourself when staging no
-  longer uses it. Neither `prevent_destroy` nor the deploy role would delete it.
+- **A hostname change is not just an apply:** follow "Changing the API hostname" below.
 - The staging plan fails with "no certificate found" when this root was never applied, or its certificate is not
   `ISSUED` yet.
 
@@ -392,6 +391,45 @@ terraform output deploy_role_arn   # the value of the AWS_STAGING_DEPLOY_ROLE_AR
 hostname (it never matches another certificate of the account) and writes the alias record into the Route 53 hosted
 zone named by `dns.zone_id`. In that zone the deploy role may write only the `A` record of that hostname, and it may
 read, never change, the certificate.
+
+### Changing the API hostname (admin)
+
+A new hostname needs a new certificate, and `prevent_destroy` guards the current one: once `dns.api_hostname`
+changes, the bootstrap `plan` fails with `Instance cannot be destroyed` and nothing is changed. Keep
+`prevent_destroy`; make Terraform forget the old certificate instead, in this order:
+
+1. **Tear staging down first**, while `develop` still has the old hostname (see "Tearing staging down"). The deploy
+   role may write only the `A` record of the configured hostname, so after the change it could not delete the old one.
+2. With your admin credentials, note the old certificate's ARN and remove the certificate from the bootstrap state.
+   `state rm` only makes Terraform forget it; it stays in ACM:
+
+   ```bash
+   cd infra/terraform/staging-bootstrap
+   terraform init
+   terraform state show aws_acm_certificate.api | grep -w arn   # write it down for step 5
+   terraform state rm aws_acm_certificate.api
+   ```
+
+3. Change the hostname in `dns` of both `terraform.staging.tfvars` files and `API_HOSTNAME` in `deploy-staging.yml`,
+   then `plan` and `apply` the bootstrap root. The plan creates the new certificate, replaces its validation record
+   and validation (the old validation record leaves the zone) and points the deploy role's DNS policy at the new
+   name. Nothing else has to be removed from the state.
+4. Merge the change into `develop` (the workflows read the hostname from there), bring staging back (see "Bringing it
+   back") and check `https://<new hostname>/health/ready`.
+5. Only after the new hostname works, delete the old certificate by hand. Check first that the ARN is the one from
+   step 2: the command must show the old staging hostname and nothing in use.
+
+   ```bash
+   aws acm describe-certificate --region us-east-1 --certificate-arn <old ARN> \
+     --query "Certificate.{domain:DomainName,inUseBy:InUseBy}"
+   aws acm delete-certificate --region us-east-1 --certificate-arn <old ARN>
+   ```
+
+**Never delete or change the certificate of `pellizzonicode.com`:** it belongs to the rest of the domain, not to
+staging.
+
+The state part (the failing plan, `state rm`, the apply) was rehearsed with the certificate files of the bootstrap
+root against a local AWS emulator (Moto), not against the real account; steps 1, 4 and 5 were not run.
 
 ### Tearing staging down
 
