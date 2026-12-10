@@ -1,9 +1,8 @@
 resource "random_password" "redis" {
-  length  = 32
-  special = true
-  # ElastiCache auth tokens prohibit: space, ", /, @, and bracket-like chars.
-  # Safe subset: ! # $ % & * - _ = + ?
-  override_special = "!#$%&*-_=+?"
+  # Letters and digits only: ElastiCache accepts just ! & # $ ^ < > - as special characters in an AUTH token
+  # and rejects the whole token otherwise. 64 characters (limit 128) keep it strong without them.
+  length  = 64
+  special = false
 }
 
 resource "aws_elasticache_subnet_group" "redis" {
