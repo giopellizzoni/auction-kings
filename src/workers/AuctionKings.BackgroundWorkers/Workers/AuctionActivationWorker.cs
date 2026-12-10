@@ -1,5 +1,6 @@
 using AuctionKings.Application.Abstractions;
 using AuctionKings.Application.Auctions.Commands.ActivateAuction;
+using AuctionKings.Domain.Errors;
 using AuctionKings.Shared.Common;
 using MediatR;
 using Microsoft.Extensions.DependencyInjection;
@@ -75,7 +76,11 @@ public sealed partial class AuctionActivationWorker : BackgroundService
             try
             {
                 var result = await sender.Send(new ActivateAuctionCommand(auction.Id), cancellationToken);
-                if (result.IsFailure)
+                if (result.IsFailure && result.Error == DomainErrors.Auction.ConcurrencyConflict)
+                {
+                    LogActivationConflict(_logger, auction.Id);
+                }
+                else if (result.IsFailure)
                 {
                     LogActivateFailed(_logger, auction.Id, result.Error);
                 }
@@ -100,6 +105,11 @@ public sealed partial class AuctionActivationWorker : BackgroundService
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to activate auction {Id}: {Error}")]
     private static partial void LogActivateFailed(ILogger logger, Guid id, Error error);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        Message = "Auction {Id} was changed while being activated; it is checked again on the next cycle.")]
+    private static partial void LogActivationConflict(ILogger logger, Guid id);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Auction {Id} activated.")]
     private static partial void LogAuctionActivated(ILogger logger, Guid id);
