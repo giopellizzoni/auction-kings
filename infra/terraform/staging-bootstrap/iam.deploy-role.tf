@@ -160,7 +160,7 @@ resource "aws_iam_policy" "deploy_dns" {
       {
         Sid      = "CertificateRead"
         Effect   = "Allow"
-        Action   = ["acm:DescribeCertificate", "acm:ListTagsForCertificate"]
+        Action   = ["acm:DescribeCertificate", "acm:GetCertificate", "acm:ListTagsForCertificate"]
         Resource = "arn:aws:acm:${var.aws_region}:${local.account_id}:certificate/*"
       },
       {
