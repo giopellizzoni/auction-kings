@@ -132,7 +132,9 @@ internal sealed class AuctionRepository : IAuctionRepository
         int batchSize,
         CancellationToken cancellationToken = default)
     {
+        // No tracking: the activation command must re-read each auction, not reuse the copy listed here.
         return await _context.Auctions
+            .AsNoTracking()
             .Where(a => a.Status == AuctionStatus.Pending && a.StartTime <= now)
             .OrderBy(a => a.StartTime)
             .Take(batchSize)

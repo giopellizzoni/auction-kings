@@ -1,4 +1,6 @@
 using AuctionKings.Application.Abstractions;
+using AuctionKings.Application.Exceptions;
+using AuctionKings.Domain.Aggregates;
 using AuctionKings.Domain.Errors;
 using AuctionKings.Shared.Common;
 using MediatR;
@@ -46,8 +48,10 @@ public sealed class ActivateAuctionCommandHandler : IRequestHandler<ActivateAuct
                 return Result.Failure<ActivationOutcome>(cancelled.Error);
             }
 
-            await _auctionRepository.UpdateAsync(auction, cancellationToken);
-            await _unitOfWork.CommitAsync(cancellationToken);
+            if (!await TrySaveAsync(auction, cancellationToken))
+            {
+                return Result.Failure<ActivationOutcome>(DomainErrors.Auction.ConcurrencyConflict);
+            }
 
             await _cacheInvalidation.InvalidateAuctionAsync(auction.Id, CancellationToken.None);
             await _cacheInvalidation.InvalidateActiveListingsAsync(CancellationToken.None);
@@ -60,11 +64,30 @@ public sealed class ActivateAuctionCommandHandler : IRequestHandler<ActivateAuct
             return Result.Failure<ActivationOutcome>(result.Error);
         }
 
-        await _auctionRepository.UpdateAsync(auction, cancellationToken);
-        await _unitOfWork.CommitAsync(cancellationToken);
+        if (!await TrySaveAsync(auction, cancellationToken))
+        {
+            return Result.Failure<ActivationOutcome>(DomainErrors.Auction.ConcurrencyConflict);
+        }
 
         await _cacheInvalidation.InvalidateActiveListingsAsync(CancellationToken.None);
 
         return ActivationOutcome.Activated;
+    }
+
+    private async Task<bool> TrySaveAsync(Auction auction, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _auctionRepository.UpdateAsync(auction, cancellationToken);
+            await _unitOfWork.CommitAsync(cancellationToken);
+            return true;
+        }
+        catch (ConcurrencyException)
+        {
+            // Another writer won. Discard the tracked changes so they are not saved by the next command in the
+            // worker's batch, which shares this context; the worker looks at the auction again on its next cycle.
+            _unitOfWork.ClearTracking();
+            return false;
+        }
     }
 }

@@ -1,12 +1,14 @@
-using AuctionKings.Domain.Events;
 using AuctionKings.Application.Abstractions;
 using AuctionKings.Application.Auctions.Commands.ActivateAuction;
+using AuctionKings.Application.Exceptions;
 using AuctionKings.Domain.Aggregates;
 using AuctionKings.Domain.Enums;
 using AuctionKings.Domain.Errors;
+using AuctionKings.Domain.Events;
 using AuctionKings.Domain.ValueObjects;
 using AuctionKings.Shared.Common;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 
 namespace AuctionKings.UnitTests.Application.Commands;
 
@@ -80,6 +82,40 @@ public sealed class ActivateAuctionCommandHandlerTests
         Assert.Equal(ActivationOutcome.Activated, result.Value);
         Assert.Equal(AuctionStatus.Active, auction.Status);
         await _unitOfWork.Received(1).CommitAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ActivateAuctionCommandHandler_ConflictWhileActivating_ShouldClearTrackingAndFail()
+    {
+        var auction = CreatePendingAuction();
+        _dateTimeProvider.UtcNow.Returns(auction.StartTime.AddMinutes(1));
+        _auctionRepository.GetByIdAsync(auction.Id, Arg.Any<CancellationToken>()).Returns(auction);
+        _unitOfWork.CommitAsync(Arg.Any<CancellationToken>()).ThrowsAsync(new ConcurrencyException());
+
+        var result = await _handler.Handle(new ActivateAuctionCommand(auction.Id), CancellationToken.None);
+
+        Assert.True(result.IsFailure);
+        Assert.Equal(DomainErrors.Auction.ConcurrencyConflict, result.Error);
+        _unitOfWork.Received(1).ClearTracking();
+        // Nothing was saved, so the cached listings are still accurate.
+        await _cacheInvalidation.DidNotReceive().InvalidateActiveListingsAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ActivateAuctionCommandHandler_ConflictWhileCancellingEndedAuction_ShouldClearTrackingAndFail()
+    {
+        var auction = CreatePendingAuction();
+        _dateTimeProvider.UtcNow.Returns(auction.EndTime.AddMinutes(1));
+        _auctionRepository.GetByIdAsync(auction.Id, Arg.Any<CancellationToken>()).Returns(auction);
+        _unitOfWork.CommitAsync(Arg.Any<CancellationToken>()).ThrowsAsync(new ConcurrencyException());
+
+        var result = await _handler.Handle(new ActivateAuctionCommand(auction.Id), CancellationToken.None);
+
+        Assert.True(result.IsFailure);
+        Assert.Equal(DomainErrors.Auction.ConcurrencyConflict, result.Error);
+        _unitOfWork.Received(1).ClearTracking();
+        await _cacheInvalidation.DidNotReceive().InvalidateAuctionAsync(auction.Id, Arg.Any<CancellationToken>());
+        await _cacheInvalidation.DidNotReceive().InvalidateActiveListingsAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]
