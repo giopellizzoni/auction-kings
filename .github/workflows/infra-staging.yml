@@ -11,9 +11,11 @@
 # Trigger: manual dispatch only (nothing runs on merge or after an image
 # publish). Run "Publish Docker Images" first when the images changed.
 #
-# Flow:
+# Flow (one job):
 #   1. plan  — always runs; detects changes
-#   2. apply — runs automatically if plan found changes
+#   2. apply — runs automatically if plan found changes, from the plan file on the runner's disk
+# The plan is never uploaded: a saved plan embeds the state, passwords included, and anyone can download the
+# artifacts of a public repository.
 #
 # Prerequisites:
 #   1. S3 backend configured in infra/terraform/staging/main.tf
@@ -44,12 +46,10 @@ env:
   TF_VAR_FILE: terraform.staging.tfvars
 
 jobs:
-  # ── Plan ──────────────────────────────────────────────────────
-  plan:
-    name: Terraform Plan
+  # ── Plan, then apply when there are changes ───────────────────
+  terraform:
+    name: Terraform Plan & Apply
     runs-on: ubuntu-latest
-    outputs:
-      has_changes: ${{ steps.plan.outputs.has_changes }}
 
     steps:
       - name: Checkout
@@ -65,6 +65,7 @@ jobs:
         with:
           role-to-assume: ${{ secrets.AWS_STAGING_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
 
       - name: Terraform Init
         working-directory: ${{ env.TF_WORKING_DIR }}
@@ -93,55 +94,13 @@ jobs:
             echo "No infrastructure changes detected — apply skipped."
           fi
 
-      - name: Upload plan artifact
-        if: steps.plan.outputs.has_changes == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: tfplan
-          # The Lambda zip that data.archive_file built during the plan: the saved plan points at it, and the
-          # apply job runs on a fresh runner. Both land back under TF_WORKING_DIR on download.
-          path: |
-            ${{ env.TF_WORKING_DIR }}/tfplan
-            ${{ env.TF_WORKING_DIR }}/.build/
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 1
-
-  # ── Apply (automatic when plan detects changes) ───────────────
-  apply:
-    name: Terraform Apply
-    runs-on: ubuntu-latest
-    needs: plan
-    if: needs.plan.outputs.has_changes == 'true'
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v4
-
-      - name: Configure AWS credentials (OIDC)
-        uses: aws-actions/configure-aws-credentials@v6
-        with:
-          role-to-assume: ${{ secrets.AWS_STAGING_DEPLOY_ROLE_ARN }}
-          aws-region: ${{ env.AWS_REGION }}
-
-      - name: Terraform Init
-        working-directory: ${{ env.TF_WORKING_DIR }}
-        run: terraform init -input=false
-
-      - name: Download plan artifact
-        uses: actions/download-artifact@v8
-        with:
-          name: tfplan
-          path: ${{ env.TF_WORKING_DIR }}
-
       - name: Terraform Apply
+        if: steps.plan.outputs.has_changes == 'true'
         working-directory: ${{ env.TF_WORKING_DIR }}
         run: terraform apply -input=false -auto-approve tfplan
 
       - name: Print outputs
+        if: steps.plan.outputs.has_changes == 'true'
         working-directory: ${{ env.TF_WORKING_DIR }}
         run: terraform output -no-color
 
