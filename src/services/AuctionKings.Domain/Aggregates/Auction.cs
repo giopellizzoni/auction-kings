@@ -24,11 +24,17 @@ public sealed class Auction : AggregateRoot
     public Guid? WinnerId { get; private set; }
     public int Version { get; private set; }
 
+    /// <summary>
+    /// The bids held by this instance. An auction loaded to run a command holds only the open ones
+    /// (<see cref="BidStatus.Winning"/>/<see cref="BidStatus.Active"/>) plus those placed on it since, which is all
+    /// the rules here need: never use <c>Bids.Count</c> as the auction's number of bids, and do not write a rule that
+    /// depends on closed bids without changing what the repository loads.
+    /// </summary>
     public IReadOnlyList<Bid> Bids => _bids.AsReadOnly();
 
     private Auction() : base(Guid.NewGuid()) { }
 
-    public static Auction Create(
+    public static Result<Auction> Create(
         string title,
         string description,
         Money startingPrice,
@@ -38,15 +44,19 @@ public sealed class Auction : AggregateRoot
     {
         if (string.IsNullOrWhiteSpace(title))
         {
-            throw new ArgumentException("Title cannot be empty.", nameof(title));
+            return Result.Failure<Auction>(DomainErrors.Auction.TitleRequired);
         }
 
         if (sellerId == Guid.Empty)
         {
-            throw new ArgumentException("SellerId cannot be empty.", nameof(sellerId));
+            return Result.Failure<Auction>(DomainErrors.Auction.SellerRequired);
         }
 
         var endTime = duration.GetEndTime(startTime);
+
+        // Auctions whose StartTime is in the past (or now) become Active immediately;
+        // future-dated auctions start as Pending and are activated by AuctionActivationWorker.
+        var status = startTime <= DateTime.UtcNow ? AuctionStatus.Active : AuctionStatus.Pending;
 
         var auction = new Auction
         {
@@ -56,7 +66,7 @@ public sealed class Auction : AggregateRoot
             CurrentPrice = startingPrice,
             StartTime = startTime,
             EndTime = endTime,
-            Status = AuctionStatus.Pending,
+            Status = status,
             SellerId = sellerId,
             Version = 0,
         };
@@ -69,17 +79,40 @@ public sealed class Auction : AggregateRoot
             startTime,
             endTime));
 
-        return auction;
+        return Result.Success(auction);
     }
 
-    public void Activate(DateTime now)
+    public Result Activate(DateTime now)
     {
+        // Already Active stays an idempotent Success even when EndTime has passed: activation already happened,
+        // and closing an overdue auction is AuctionCloseWorker's job, not Activate's.
+        if (Status == AuctionStatus.Active)
+        {
+            return Result.Success();
+        }
+
         if (Status != AuctionStatus.Pending)
         {
-            return;
+            return Result.Failure(DomainErrors.Auction.NotActive);
+        }
+
+        if (now < StartTime)
+        {
+            return Result.Success();
+        }
+
+        // A Pending auction whose window has already closed must never become Active (same boundary as PlaceBid).
+        if (now >= EndTime)
+        {
+            return Result.Failure(DomainErrors.Auction.Ended);
         }
 
         Status = AuctionStatus.Active;
+        Version++;
+
+        AddDomainEvent(new AuctionActivatedEvent(Id, now));
+
+        return Result.Success();
     }
 
     public Result<Bid> PlaceBid(Guid bidderId, Money amount, DateTime now)
@@ -89,9 +122,26 @@ public sealed class Auction : AggregateRoot
             return Result.Failure<Bid>(DomainErrors.Auction.NotActive);
         }
 
+        if (now >= EndTime)
+        {
+            return Result.Failure<Bid>(DomainErrors.Auction.Ended);
+        }
+
         if (bidderId == SellerId)
         {
             return Result.Failure<Bid>(DomainErrors.Auction.CannotBidOnOwnAuction);
+        }
+
+        if (!string.Equals(amount.Currency, CurrentPrice.Currency, StringComparison.OrdinalIgnoreCase))
+        {
+            return Result.Failure<Bid>(DomainErrors.Bid.CurrencyMismatch);
+        }
+
+        var currentWinningBid = _bids.FirstOrDefault(b => b.Status == BidStatus.Winning);
+
+        if (currentWinningBid?.BidderId == bidderId)
+        {
+            return Result.Failure<Bid>(DomainErrors.Auction.CannotOutbidSelf);
         }
 
         var minimumBid = BidIncrement.GetMinimumBid(CurrentPrice);
@@ -100,8 +150,6 @@ public sealed class Auction : AggregateRoot
             return Result.Failure<Bid>(DomainErrors.Auction.BidTooLow);
         }
 
-        // Mark current winning bid as outbid
-        var currentWinningBid = _bids.FirstOrDefault(b => b.Status == BidStatus.Winning);
         currentWinningBid?.MarkAsOutbid();
 
         var bid = Bid.Create(Id, bidderId, amount, now);
@@ -113,7 +161,6 @@ public sealed class Auction : AggregateRoot
 
         AddDomainEvent(new BidPlacedEvent(Id, bid.Id, bidderId, amount, now));
 
-        // Anti-sniping: extend if bid placed within threshold of end time
         var timeRemaining = EndTime - now;
         if (timeRemaining < AntiSnipingThreshold)
         {
@@ -124,6 +171,26 @@ public sealed class Auction : AggregateRoot
         return Result.Success(bid);
     }
 
+    /// <summary>
+    /// Automatic close: only an Active auction whose <see cref="EndTime"/> has been reached. A bid placed near the
+    /// end extends <see cref="EndTime"/> (anti-sniping), so a caller that saw the auction as expired may be too early.
+    /// </summary>
+    public Result CloseExpired(DateTime now)
+    {
+        if (Status != AuctionStatus.Active)
+        {
+            return Result.Failure(DomainErrors.Auction.NotActive);
+        }
+
+        if (now < EndTime)
+        {
+            return Result.Failure(DomainErrors.Auction.NotYetEnded);
+        }
+
+        return Close(now);
+    }
+
+    /// <summary>Closes the auction regardless of <see cref="EndTime"/> (administrative close).</summary>
     public Result Close(DateTime now)
     {
         if (Status == AuctionStatus.Closed)
@@ -164,6 +231,11 @@ public sealed class Auction : AggregateRoot
             return Result.Failure(DomainErrors.Auction.AlreadyClosed);
         }
 
+        if (Status == AuctionStatus.Cancelled)
+        {
+            return Result.Failure(DomainErrors.Auction.AlreadyCancelled);
+        }
+
         Status = AuctionStatus.Cancelled;
         Version++;
 
@@ -171,6 +243,8 @@ public sealed class Auction : AggregateRoot
         {
             bid.Cancel();
         }
+
+        AddDomainEvent(new AuctionCancelledEvent(Id, now));
 
         return Result.Success();
     }

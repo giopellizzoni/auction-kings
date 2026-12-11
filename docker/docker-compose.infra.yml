@@ -49,7 +49,7 @@ services:
       - "${REDIS_HOST_PORT}:${REDIS_CONTAINER_PORT}"
 
   localstack:
-    image: localstack/localstack:4.3
+    image: localstack/localstack:4.14
     container_name: infra-localstack
     restart: unless-stopped
     environment:
@@ -70,10 +70,14 @@ services:
       - "127.0.0.1:4566:4566"
 
   moto:
-    image: motoserver/moto:5.1.4
+    image: motoserver/moto:5.2.6
     container_name: infra-moto
     restart: unless-stopped
     command: ["-H", "0.0.0.0", "-p", "5555"]
+    environment:
+      # Deterministic Cognito ids (derived from the create arguments), so the API config can pin them.
+      MOTO_COGNITO_IDP_USER_POOL_ID_STRATEGY: HASH
+      MOTO_COGNITO_IDP_USER_POOL_CLIENT_ID_STRATEGY: HASH
     networks:
       - backend
     healthcheck:
@@ -85,7 +89,7 @@ services:
       - "127.0.0.1:5555:5555"
 
   moto-init:
-    image: amazon/aws-cli:2.24.10
+    image: amazon/aws-cli:2.43.3
     container_name: infra-moto-init
     restart: "no"
     depends_on:
@@ -104,6 +108,55 @@ services:
     networks:
       - backend
 
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    container_name: infra-prometheus
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --web.enable-lifecycle
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9090/-/ready || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    container_name: infra-grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/auction-kings.json
+    secrets:
+      - grafana_admin_password
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    ports:
+      - "3000:3000"
+
 networks:
   backend:
     driver: bridge
@@ -112,9 +165,13 @@ volumes:
   pg_data:
   redis_data:
   localstack_data:
+  prometheus_data:
+  grafana_data:
 
 secrets:
   postgres_password:
     file: ${POSTGRES_PASSWORD_FILE}
   redis_password:
     file: ${REDIS_PASSWORD_FILE}
+  grafana_admin_password:
+    file: ${GRAFANA_PASSWORD_FILE:-./secrets/grafana_admin_password.txt}

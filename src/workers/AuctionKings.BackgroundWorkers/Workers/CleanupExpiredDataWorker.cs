@@ -11,9 +11,12 @@ public sealed class CleanupWorkerOptions
     public const string SectionName = "CleanupWorker";
     public int IntervalHours { get; init; } = 1;
     public int OutboxRetentionDays { get; init; } = 7;
+
+    /// <summary>Wait after a failed cycle, much shorter than <see cref="IntervalHours"/>.</summary>
+    public int RetryDelaySeconds { get; init; } = 60;
 }
 
-public sealed class CleanupExpiredDataWorker : BackgroundService
+public sealed partial class CleanupExpiredDataWorker : BackgroundService
 {
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly CleanupWorkerOptions _options;
@@ -33,8 +36,20 @@ public sealed class CleanupExpiredDataWorker : BackgroundService
     {
         while (!stoppingToken.IsCancellationRequested)
         {
-            await CleanupAsync(stoppingToken);
-            await Task.Delay(TimeSpan.FromHours(_options.IntervalHours), stoppingToken);
+            var delay = TimeSpan.FromHours(_options.IntervalHours);
+
+            try
+            {
+                await CleanupAsync(stoppingToken);
+            }
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            {
+                // E.g. the tables do not exist yet: the API is the one that migrates. Letting it escape stops the host.
+                delay = TimeSpan.FromSeconds(_options.RetryDelaySeconds);
+                LogUnexpectedLoopError(_logger, ex, _options.RetryDelaySeconds);
+            }
+
+            await Task.Delay(delay, stoppingToken);
         }
     }
 
@@ -46,14 +61,23 @@ public sealed class CleanupExpiredDataWorker : BackgroundService
         var keysDeleted = await cleanup.DeleteExpiredIdempotencyKeysAsync(cancellationToken);
         if (keysDeleted > 0)
         {
-            _logger.LogInformation("Deleted {Count} expired idempotency key(s).", keysDeleted);
+            LogIdempotencyKeysDeleted(_logger, keysDeleted);
         }
 
         var retention = TimeSpan.FromDays(_options.OutboxRetentionDays);
         var messagesDeleted = await cleanup.DeleteOldOutboxMessagesAsync(retention, cancellationToken);
         if (messagesDeleted > 0)
         {
-            _logger.LogInformation("Deleted {Count} old outbox message(s).", messagesDeleted);
+            LogOutboxMessagesDeleted(_logger, messagesDeleted);
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Deleted {Count} expired idempotency key(s).")]
+    private static partial void LogIdempotencyKeysDeleted(ILogger logger, int count);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Deleted {Count} old outbox message(s).")]
+    private static partial void LogOutboxMessagesDeleted(ILogger logger, int count);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Cleanup failed. Retrying in {Seconds} second(s).")]
+    private static partial void LogUnexpectedLoopError(ILogger logger, Exception ex, int seconds);
 }
