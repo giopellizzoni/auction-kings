@@ -2,7 +2,7 @@
 # Adds every newly confirmed account to the Bidder group, so a user who signs up can create auctions
 # and bid without an admin step. Code: infra/lambda/cognito-post-confirmation/handler.py.
 
-# Built at plan time; infra-staging.yml ships .build/ to the apply job with the plan.
+# Built at plan time; infra-staging.yml applies in the same job, so the apply finds .build/ where the plan left it.
 data "archive_file" "cognito_post_confirmation" {
   type        = "zip"
   source_dir  = "${path.module}/../../lambda/cognito-post-confirmation"
