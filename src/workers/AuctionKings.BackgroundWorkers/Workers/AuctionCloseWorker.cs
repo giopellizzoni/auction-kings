@@ -1,5 +1,7 @@
 using AuctionKings.Application.Abstractions;
 using AuctionKings.Application.Auctions.Commands.CloseAuction;
+using AuctionKings.Domain.Errors;
+using AuctionKings.Shared.Common;
 using MediatR;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -15,19 +17,22 @@ public sealed class AuctionCloseWorkerOptions
     public int BatchSize { get; init; } = 50;
 }
 
-public sealed class AuctionCloseWorker : BackgroundService
+public sealed partial class AuctionCloseWorker : BackgroundService
 {
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly AuctionCloseWorkerOptions _options;
+    private readonly IDateTimeProvider _dateTimeProvider;
     private readonly ILogger<AuctionCloseWorker> _logger;
 
     public AuctionCloseWorker(
         IServiceScopeFactory scopeFactory,
         IOptions<AuctionCloseWorkerOptions> options,
+        IDateTimeProvider dateTimeProvider,
         ILogger<AuctionCloseWorker> logger)
     {
         _scopeFactory = scopeFactory;
         _options = options.Value;
+        _dateTimeProvider = dateTimeProvider;
         _logger = logger;
     }
 
@@ -35,7 +40,15 @@ public sealed class AuctionCloseWorker : BackgroundService
     {
         while (!stoppingToken.IsCancellationRequested)
         {
-            await CloseExpiredAuctionsAsync(stoppingToken);
+            try
+            {
+                await CloseExpiredAuctionsAsync(stoppingToken);
+            }
+            catch (Exception ex)
+            {
+                LogUnexpectedLoopError(_logger, ex);
+            }
+
             await Task.Delay(TimeSpan.FromSeconds(_options.PollingIntervalSeconds), stoppingToken);
         }
     }
@@ -47,7 +60,7 @@ public sealed class AuctionCloseWorker : BackgroundService
         var sender = scope.ServiceProvider.GetRequiredService<ISender>();
 
         var expired = await repository.GetExpiredAuctionsAsync(
-            DateTime.UtcNow,
+            _dateTimeProvider.UtcNow,
             _options.BatchSize,
             cancellationToken);
 
@@ -56,26 +69,48 @@ public sealed class AuctionCloseWorker : BackgroundService
             return;
         }
 
-        _logger.LogInformation("Found {Count} expired auction(s) to close.", expired.Count);
+        LogExpiredAuctions(_logger, expired.Count);
 
         foreach (var auction in expired)
         {
             try
             {
-                var result = await sender.Send(new CloseAuctionCommand(auction.Id), cancellationToken);
-                if (result.IsFailure)
+                var result = await sender.Send(new CloseAuctionCommand(auction.Id, Force: false), cancellationToken);
+                if (result.IsFailure && result.Error == DomainErrors.Auction.NotYetEnded)
                 {
-                    _logger.LogWarning("Failed to close auction {Id}: {Error}", auction.Id, result.Error);
+                    LogAuctionExtended(_logger, auction.Id);
+                }
+                else if (result.IsFailure)
+                {
+                    LogCloseFailed(_logger, auction.Id, result.Error);
                 }
                 else
                 {
-                    _logger.LogInformation("Auction {Id} closed.", auction.Id);
+                    LogAuctionClosed(_logger, auction.Id);
                 }
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Unexpected error closing auction {Id}. Continuing.", auction.Id);
+                LogUnexpectedError(_logger, ex, auction.Id);
             }
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Found {Count} expired auction(s) to close.")]
+    private static partial void LogExpiredAuctions(ILogger logger, int count);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Auction {Id} was extended and has not ended yet; not closed.")]
+    private static partial void LogAuctionExtended(ILogger logger, Guid id);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to close auction {Id}: {Error}")]
+    private static partial void LogCloseFailed(ILogger logger, Guid id, Error error);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Auction {Id} closed.")]
+    private static partial void LogAuctionClosed(ILogger logger, Guid id);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Unexpected error closing auction {Id}. Continuing.")]
+    private static partial void LogUnexpectedError(ILogger logger, Exception ex, Guid id);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Unexpected error in auction-close worker loop. Continuing after delay.")]
+    private static partial void LogUnexpectedLoopError(ILogger logger, Exception ex);
 }

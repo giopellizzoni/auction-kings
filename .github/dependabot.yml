@@ -1,0 +1,74 @@
+# Dependabot: weekly dependency updates and security alerts (replaces the Snyk PR check).
+# NuGet versions are centralised in Directory.Packages.props, which Dependabot updates directly.
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      # One PR for routine minor/patch bumps; majors and security fixes stay separate.
+      nuget-minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # The app targets net10.0. The .NET 11 packages cannot be used until the target framework moves, and a
+      # runtime 11 image cannot run a net10.0 app. Remove these when the project moves to net11.0.
+      - dependency-name: "Microsoft.Extensions.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.AspNetCore.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.EntityFrameworkCore*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Npgsql.EntityFrameworkCore.PostgreSQL"
+        update-types: ["version-update:semver-major"]
+      # Serilog.AspNetCore 11 pulls the Microsoft.Extensions 11 packages, and the build fails on net10.0.
+      - dependency-name: "Serilog.AspNetCore"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    # The Dockerfiles docker-compose.yml actually builds live under src/; /docker holds the standalone ones.
+    directories:
+      - /docker
+      - /src/services/AuctionKings.API
+      - /src/workers/AuctionKings.BackgroundWorkers
+    schedule:
+      interval: weekly
+    ignore:
+      # Same reason as the NuGet rule above: the images must match the net10.0 target framework.
+      - dependency-name: "dotnet/sdk"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "dotnet/aspnet"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "dotnet/runtime"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: docker-compose
+    directory: /docker
+    schedule:
+      interval: weekly
+    ignore:
+      # The local stack follows what staging and the integration tests run: PostgreSQL 16 and Redis 7. A new major
+      # is a planned upgrade of all of them together, including the data in the local volumes.
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "redis"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: terraform
+    directory: /infra/terraform/staging
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: terraform
+    directory: /infra/terraform/staging-bootstrap
+    schedule:
+      interval: weekly

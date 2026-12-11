@@ -1,4 +1,5 @@
 using AuctionKings.Application.Abstractions;
+using AuctionKings.Application.Exceptions;
 using AuctionKings.Domain.Errors;
 using AuctionKings.Shared.Common;
 using MediatR;
@@ -36,15 +37,26 @@ public sealed class CloseAuctionCommandHandler : IRequestHandler<CloseAuctionCom
             return Result.Failure(DomainErrors.Auction.NotFound);
         }
 
-        var result = auction.Close(_dateTimeProvider.UtcNow);
+        var now = _dateTimeProvider.UtcNow;
+        var result = request.Force ? auction.Close(now) : auction.CloseExpired(now);
 
         if (result.IsFailure)
         {
             return result;
         }
 
-        await _auctionRepository.UpdateAsync(auction, cancellationToken);
-        await _unitOfWork.CommitAsync(cancellationToken);
+        try
+        {
+            await _auctionRepository.UpdateAsync(auction, cancellationToken);
+            await _unitOfWork.CommitAsync(cancellationToken);
+        }
+        catch (ConcurrencyException)
+        {
+            // Another writer (typically a bid) won. Discard the tracked changes so they are not saved by a later
+            // command sharing this context; the close worker tries again on its next cycle.
+            _unitOfWork.ClearTracking();
+            return Result.Failure(DomainErrors.Auction.ConcurrencyConflict);
+        }
 
         // Notification and cache invalidation failures must not prevent the auction from closing (fire-and-forget).
         await _notificationService.NotifyAuctionClosedAsync(

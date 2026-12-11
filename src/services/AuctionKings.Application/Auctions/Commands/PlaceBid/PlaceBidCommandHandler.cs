@@ -43,6 +43,7 @@ public sealed class PlaceBidCommandHandler : IRequestHandler<PlaceBidCommand, Re
             }
 
             var amount = new Money(request.Amount, request.Currency);
+            var endTimeBeforeBid = auction.EndTime;
             var result = auction.PlaceBid(request.BidderId, amount, _dateTimeProvider.UtcNow);
 
             if (result.IsFailure)
@@ -72,10 +73,18 @@ public sealed class PlaceBidCommandHandler : IRequestHandler<PlaceBidCommand, Re
             await _notificationService.NotifyBidPlacedAsync(
                 auction.Id,
                 bid.Id,
-                bid.BidderId,
                 bid.Amount.Amount,
                 bid.Amount.Currency,
                 CancellationToken.None);
+
+            if (auction.EndTime != endTimeBeforeBid)
+            {
+                // Anti-sniping moved the end time: tell the watchers.
+                await _notificationService.NotifyAuctionExtendedAsync(
+                    auction.Id,
+                    auction.EndTime,
+                    CancellationToken.None);
+            }
 
             await _cacheInvalidation.InvalidateAuctionAsync(auction.Id, CancellationToken.None);
             await _cacheInvalidation.InvalidateActiveListingsAsync(CancellationToken.None);

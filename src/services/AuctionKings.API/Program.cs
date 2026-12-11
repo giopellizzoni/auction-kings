@@ -1,6 +1,6 @@
-using System.Text;
 using System.Text.Json;
 using AuctionKings.API.Auth;
+using AuctionKings.API.Cors;
 using AuctionKings.API.Filters;
 using AuctionKings.API.Hubs;
 using AuctionKings.API.Middleware;
@@ -9,20 +9,25 @@ using AuctionKings.Application;
 using AuctionKings.Application.Abstractions;
 using AuctionKings.Infrastructure;
 using AuctionKings.Infrastructure.HealthChecks;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
+using AuctionKings.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
-using Microsoft.IdentityModel.Tokens;
+using Microsoft.Extensions.Options;
+using Prometheus;
 using Scalar.AspNetCore;
 using Serilog;
 
+DotNetEnv.Env.TraversePath().Load(".env.local");
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Host.UseSerilog((context, services, configuration) =>
-    configuration
-        .ReadFrom.Configuration(context.Configuration)
-        .ReadFrom.Services(services)
-        .Enrich.FromLogContext());
+builder.Host.UseSerilog(
+    (context, services, configuration) =>
+        configuration
+            .ReadFrom.Configuration(context.Configuration)
+            .ReadFrom.Services(services)
+            .Enrich.FromLogContext()
+);
 
 // Add services to the container.
 builder.Services.AddApplication();
@@ -33,7 +38,18 @@ var redisConnectionString =
     ?? throw new InvalidOperationException("Connection string 'Redis' not found.");
 
 builder.Services.AddSignalR().AddStackExchangeRedis(redisConnectionString);
+builder.Services.AddHubThrottling();
 builder.Services.AddSingleton<IRealtimeNotificationService, SignalRNotificationService>();
+
+// Pushes notifications that the background worker leaves on a Redis Stream (it cannot reach the hubs itself).
+builder.Services.AddSingleton<IValidateOptions<RealtimeRelayOptions>, RealtimeRelayOptionsValidator>();
+builder.Services
+    .AddOptions<RealtimeRelayOptions>()
+    .Bind(builder.Configuration.GetSection(RealtimeRelayOptions.SectionName))
+    .ValidateOnStart();
+builder.Services.AddHostedService<RealtimeStreamRelay>();
+
+builder.Services.AddApiCors();
 
 builder.Services.AddControllers(options =>
 {
@@ -55,42 +71,77 @@ builder.Services.AddOpenApi(
         );
     }
 );
-// JWT Authentication
-builder.Services.AddOptions<JwtOptions>()
+
+// JWT Authentication: the local HS256 scheme is Development-only (Jwt:Enabled); Cognito is the identity provider.
+builder.Services.AddSingleton<IValidateOptions<JwtOptions>, JwtOptionsValidator>();
+builder
+    .Services.AddOptions<JwtOptions>()
     .BindConfiguration(JwtOptions.SectionName)
     .ValidateOnStart();
 
-var jwtOptions = builder.Configuration
-    .GetSection(JwtOptions.SectionName)
-    .Get<JwtOptions>()
-    ?? throw new InvalidOperationException($"'{JwtOptions.SectionName}' configuration section is missing.");
+// Absent outside Development (only appsettings.Development.json and local env vars have it): the default is disabled.
+var jwtOptions = builder.Configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>() ?? new JwtOptions();
 
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(options =>
-    {
-        options.TokenValidationParameters = new TokenValidationParameters
-        {
-            ValidateIssuer = true,
-            ValidateAudience = true,
-            ValidateLifetime = true,
-            ValidateIssuerSigningKey = true,
-            ValidIssuer = jwtOptions.Issuer,
-            ValidAudience = jwtOptions.Audience,
-            IssuerSigningKey = new SymmetricSecurityKey(
-                Encoding.UTF8.GetBytes(jwtOptions.Secret)
-            ),
-        };
-    });
-builder.Services.AddAuthorization();
+// Validate eagerly: the signing key is built below, and a bad secret should fail here with an
+// actionable message rather than as IDX10703 on the first request.
+var jwtValidation = new JwtOptionsValidator(builder.Environment).Validate(null, jwtOptions);
+if (jwtValidation.Failed)
+{
+    throw new OptionsValidationException(
+        Options.DefaultName,
+        typeof(JwtOptions),
+        jwtValidation.Failures!
+    );
+}
+
+// Cognito (the identity provider) is optional per environment; validate it eagerly like the JWT section.
+builder.Services.AddSingleton<IValidateOptions<CognitoOptions>, CognitoOptionsValidator>();
+builder
+    .Services.AddOptions<CognitoOptions>()
+    .BindConfiguration(CognitoOptions.SectionName)
+    .ValidateOnStart();
+
+var cognitoOptions =
+    builder.Configuration.GetSection(CognitoOptions.SectionName).Get<CognitoOptions>() ?? new CognitoOptions();
+var cognitoValidation = new CognitoOptionsValidator(builder.Environment).Validate(null, cognitoOptions);
+if (cognitoValidation.Failed)
+{
+    throw new OptionsValidationException(
+        Options.DefaultName,
+        typeof(CognitoOptions),
+        cognitoValidation.Failures!
+    );
+}
+
+builder.Services.AddAuctionKingsAuthentication(jwtOptions, cognitoOptions);
+builder.Services.AddAuthorization(options =>
+{
+    options.AddPolicy(Policies.Bidder, policy => policy.RequireRole(Policies.Bidder));
+    options.AddPolicy(Policies.Admin, policy => policy.RequireRole(Policies.Admin));
+});
 builder.Services.AddSingleton<JwtTokenGenerator>();
 
-builder.Services.AddHealthChecks()
-    .AddInfrastructureHealthChecks();
+// /dev/token: outside Development the API refuses to start with the endpoint enabled but no key.
+builder.Services.AddSingleton<IValidateOptions<DevTokenOptions>, DevTokenOptionsValidator>();
+builder
+    .Services.AddOptions<DevTokenOptions>()
+    .BindConfiguration(DevTokenOptions.SectionName)
+    .ValidateOnStart();
+
+builder.Services.AddHealthChecks().AddInfrastructureHealthChecks();
 
 var app = builder.Build();
 
+// Create/upgrade the schema before serving traffic. Opt-in (true in appsettings.Development.json),
+// so a deployed environment only migrates when it sets Database__MigrateOnStartup=true (staging does).
+if (app.Configuration.GetValue<bool>(DatabaseMigrator.MigrateOnStartupKey))
+{
+    await DatabaseMigrator.MigrateDatabaseAsync(app.Services);
+}
+
 app.UseMiddleware<CorrelationIdMiddleware>();
 app.UseMiddleware<SecurityHeadersMiddleware>();
+app.UseHttpMetrics();
 
 app.UseSerilogRequestLogging(options =>
 {
@@ -105,7 +156,7 @@ if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
     app.MapScalarApiReference(
-        "/scalar/{documentName}",
+        "/scalar",
         options =>
         {
             options.Title = "AuctionKings API";
@@ -113,44 +164,60 @@ if (app.Environment.IsDevelopment())
     );
 }
 
+// CORS before HTTPS redirection (browsers reject redirected preflights) and before
+// authentication (preflight requests carry no bearer token).
+app.UseApiCors();
+
 app.UseHttpsRedirection();
 
 app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
+app.MapMetrics(); // exposes GET /metrics
 app.MapHub<AuctionHub>("/hubs/auction");
 app.MapHub<NotificationHub>("/hubs/notifications");
 
-app.MapHealthChecks("/health/live");
+// Liveness runs no checks: it only answers "is this process up and serving HTTP". Including the
+// DB/Redis checks here made a dependency blip fail liveness, and ECS/compose would restart healthy
+// API tasks in a loop. Dependency health belongs to /health/ready.
+app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
 
-app.MapHealthChecks("/health/ready", new HealthCheckOptions
-{
-    Predicate = check => check.Tags.Contains("ready"),
-    ResponseWriter = WriteHealthResponse,
-});
+app.MapHealthChecks(
+    "/health/ready",
+    new HealthCheckOptions
+    {
+        Predicate = check => check.Tags.Contains("ready"),
+        ResponseWriter = WriteHealthResponse,
+    }
+);
 
-app.MapHealthChecks("/health/db", new HealthCheckOptions
-{
-    Predicate = check => check.Tags.Contains("db"),
-    ResponseWriter = WriteHealthResponse,
-});
+app.MapHealthChecks(
+    "/health/db",
+    new HealthCheckOptions
+    {
+        Predicate = check => check.Tags.Contains("db"),
+        ResponseWriter = WriteHealthResponse,
+    }
+);
 
 static Task WriteHealthResponse(HttpContext httpContext, HealthReport report)
 {
     httpContext.Response.ContentType = "application/json";
-    var result = JsonSerializer.Serialize(new
-    {
-        status = report.Status.ToString(),
-        totalDurationMs = report.TotalDuration.TotalMilliseconds,
-        checks = report.Entries.Select(e => new
+    var result = JsonSerializer.Serialize(
+        new
         {
-            name = e.Key,
-            status = e.Value.Status.ToString(),
-            description = e.Value.Description,
-            durationMs = e.Value.Duration.TotalMilliseconds,
-        }),
-    });
+            status = report.Status.ToString(),
+            totalDurationMs = report.TotalDuration.TotalMilliseconds,
+            checks = report.Entries.Select(e => new
+            {
+                name = e.Key,
+                status = e.Value.Status.ToString(),
+                description = e.Value.Description,
+                durationMs = e.Value.Duration.TotalMilliseconds,
+            }),
+        }
+    );
     return httpContext.Response.WriteAsync(result);
 }
 

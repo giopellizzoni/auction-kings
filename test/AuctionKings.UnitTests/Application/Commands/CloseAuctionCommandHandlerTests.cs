@@ -1,10 +1,13 @@
 using AuctionKings.Application.Abstractions;
 using AuctionKings.Application.Auctions.Commands.CloseAuction;
+using AuctionKings.Application.Exceptions;
 using AuctionKings.Domain.Aggregates;
 using AuctionKings.Domain.Enums;
+using AuctionKings.Domain.Errors;
 using AuctionKings.Domain.ValueObjects;
 using AuctionKings.Shared.Common;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 
 namespace AuctionKings.UnitTests.Application.Commands;
 
@@ -43,7 +46,7 @@ public sealed class CloseAuctionCommandHandlerTests
             Now,
             AuctionDuration.FromDays(1),
             SellerId
-        );
+        ).Value;
 
         auction.Activate(Now);
         return auction;
@@ -55,7 +58,7 @@ public sealed class CloseAuctionCommandHandlerTests
         var auction = CreateActiveAuction();
         _auctionRepository.GetByIdAsync(auction.Id, Arg.Any<CancellationToken>()).Returns(auction);
 
-        var command = new CloseAuctionCommand(auction.Id);
+        var command = new CloseAuctionCommand(auction.Id, Force: true);
         var result = await _handler.Handle(command, CancellationToken.None);
 
         Assert.True(result.IsSuccess);
@@ -71,10 +74,66 @@ public sealed class CloseAuctionCommandHandlerTests
         auction.Close(Now);
         _auctionRepository.GetByIdAsync(auction.Id, Arg.Any<CancellationToken>()).Returns(auction);
 
-        var command = new CloseAuctionCommand(auction.Id);
+        var command = new CloseAuctionCommand(auction.Id, Force: true);
         var result = await _handler.Handle(command, CancellationToken.None);
 
         Assert.True(result.IsFailure);
         Assert.Equal("Auction.AlreadyClosed", result.Error.Code);
+    }
+
+    [Fact]
+    public async Task CloseAuctionCommandHandler_NotForcedBeforeEndTime_ShouldNotClose()
+    {
+        var auction = CreateActiveAuction();
+        _auctionRepository.GetByIdAsync(auction.Id, Arg.Any<CancellationToken>()).Returns(auction);
+
+        var result = await _handler.Handle(new CloseAuctionCommand(auction.Id), CancellationToken.None);
+
+        Assert.True(result.IsFailure);
+        Assert.Equal(DomainErrors.Auction.NotYetEnded, result.Error);
+        Assert.Equal(AuctionStatus.Active, auction.Status);
+        await _unitOfWork.DidNotReceive().CommitAsync(Arg.Any<CancellationToken>());
+        await _notificationService
+            .DidNotReceive()
+            .NotifyAuctionClosedAsync(Arg.Any<Guid>(), Arg.Any<Guid?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task CloseAuctionCommandHandler_NotForcedAfterEndTime_ShouldClose()
+    {
+        var auction = CreateActiveAuction();
+        _auctionRepository.GetByIdAsync(auction.Id, Arg.Any<CancellationToken>()).Returns(auction);
+        _dateTimeProvider.UtcNow.Returns(auction.EndTime);
+
+        var result = await _handler.Handle(new CloseAuctionCommand(auction.Id), CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(AuctionStatus.Closed, auction.Status);
+        await _unitOfWork.Received(1).CommitAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task CloseAuctionCommandHandler_ConcurrencyConflict_ShouldReturnFailureAndDiscardChanges()
+    {
+        var auction = CreateActiveAuction();
+        _auctionRepository.GetByIdAsync(auction.Id, Arg.Any<CancellationToken>()).Returns(auction);
+        _unitOfWork
+            .CommitAsync(Arg.Any<CancellationToken>())
+            .ThrowsAsync(new ConcurrencyException());
+
+        var result = await _handler.Handle(
+            new CloseAuctionCommand(auction.Id, Force: true),
+            CancellationToken.None);
+
+        Assert.True(result.IsFailure);
+        Assert.Equal(DomainErrors.Auction.ConcurrencyConflict, result.Error);
+        // The close worker shares one DbContext across its batch: a failed change must not be saved by the next close.
+        _unitOfWork.Received(1).ClearTracking();
+        await _notificationService
+            .DidNotReceive()
+            .NotifyAuctionClosedAsync(Arg.Any<Guid>(), Arg.Any<Guid?>(), Arg.Any<CancellationToken>());
+        await _cacheInvalidation
+            .DidNotReceive()
+            .InvalidateAuctionAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }
 }

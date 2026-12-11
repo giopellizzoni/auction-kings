@@ -1,0 +1,147 @@
+# ──────────────────────────────────────────────────────────────
+# Pipeline stage 3 of 5 — Provision / update staging infrastructure.
+#
+# Logical order:
+#   1.  ci.yml                    → Build & test (.NET)
+#   2.  docker-publish.yml        → Build & push Docker images
+#   3.  infra-staging.yml         → Terraform plan / apply (this file)
+#   4.  deploy-staging.yml        → Deploy containers to ECS
+#   5.  infra-staging-destroy.yml → Teardown (manual only)
+#
+# Trigger: manual dispatch only (nothing runs on merge or after an image
+# publish). Run "Publish Docker Images" first when the images changed.
+#
+# Flow:
+#   1. plan  — always runs; detects changes
+#   2. apply — runs automatically if plan found changes
+#
+# Prerequisites:
+#   1. S3 backend configured in infra/terraform/staging/main.tf
+#   2. AWS_STAGING_DEPLOY_ROLE_ARN secret set (OIDC role with Terraform perms)
+#   3. infra/terraform/staging-bootstrap applied once by an administrator (docs/runbook.md, "Staging bootstrap"):
+#      it owns the deploy role, the workload roles with their permissions boundary and the API certificate. This
+#      workflow cannot change any of them, and its plan fails if the certificate is missing.
+# ──────────────────────────────────────────────────────────────
+
+name: "Infrastructure – Staging"
+
+on:
+  workflow_dispatch:
+
+# Only one Terraform run at a time — never cancel a running apply.
+concurrency:
+  group: terraform-staging
+  cancel-in-progress: false
+
+permissions:
+  id-token: write # OIDC → AssumeRoleWithWebIdentity
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  TF_WORKING_DIR: infra/terraform/staging
+  # Committed, secret-free variable values (terraform.tfvars is git-ignored and never reaches CI).
+  TF_VAR_FILE: terraform.staging.tfvars
+
+jobs:
+  # ── Plan ──────────────────────────────────────────────────────
+  plan:
+    name: Terraform Plan
+    runs-on: ubuntu-latest
+    outputs:
+      has_changes: ${{ steps.plan.outputs.has_changes }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_wrapper: false  # wrapper swallows -detailed-exitcode; disable so exit code 2 (changes) is preserved
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_STAGING_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Terraform Init
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: terraform init -input=false
+
+      - name: Terraform Validate
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: terraform validate -no-color
+
+      - name: Terraform Plan
+        id: plan
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          set +e
+          terraform plan -input=false -no-color -detailed-exitcode -var-file="$TF_VAR_FILE" -out=tfplan
+          EXIT_CODE=$?
+          set -e
+          if [ $EXIT_CODE -eq 1 ]; then
+            echo "Terraform plan failed"
+            exit 1
+          fi
+          if [ $EXIT_CODE -eq 2 ]; then
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+            echo "No infrastructure changes detected — apply skipped."
+          fi
+
+      - name: Upload plan artifact
+        if: steps.plan.outputs.has_changes == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: tfplan
+          # The Lambda zip that data.archive_file built during the plan: the saved plan points at it, and the
+          # apply job runs on a fresh runner. Both land back under TF_WORKING_DIR on download.
+          path: |
+            ${{ env.TF_WORKING_DIR }}/tfplan
+            ${{ env.TF_WORKING_DIR }}/.build/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  # ── Apply (automatic when plan detects changes) ───────────────
+  apply:
+    name: Terraform Apply
+    runs-on: ubuntu-latest
+    needs: plan
+    if: needs.plan.outputs.has_changes == 'true'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_STAGING_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Terraform Init
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: terraform init -input=false
+
+      - name: Download plan artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: tfplan
+          path: ${{ env.TF_WORKING_DIR }}
+
+      - name: Terraform Apply
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: terraform apply -input=false -auto-approve tfplan
+
+      - name: Print outputs
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: terraform output -no-color
+

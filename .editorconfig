@@ -3,7 +3,7 @@ root = true
 
 [*]
 charset = utf-8
-end_of_line = crlf
+end_of_line = lf
 insert_final_newline = true
 
 # ---------- .NET / C# Code Style (valid on VSCode) ----------
@@ -295,3 +295,7 @@ dotnet_code_quality_unused_parameters = non_public
 dotnet_diagnostic.IDE0040.severity = none
 [*.cs]
 dotnet_style_require_accessibility_modifiers = never:silent
+
+# EF Core migration files are auto-generated — suppress array allocation warnings
+[**/Migrations/**.cs]
+dotnet_diagnostic.CA1861.severity = none

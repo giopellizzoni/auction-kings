@@ -1,0 +1,136 @@
+# ──────────────────────────────────────────────────────────────
+# Teardown — destroys every billable piece of the staging environment.
+#
+# Logical order:
+#   1.  ci.yml                    → Build & test (.NET)
+#   2.  docker-publish.yml        → Build & push Docker images (manual)
+#   3.  infra-staging.yml         → Terraform plan / apply (manual)
+#   4.  deploy-staging.yml        → Deploy containers to ECS (manual)
+#   5.  infra-staging-destroy.yml → Teardown (this file) — MANUAL ONLY
+#
+# Trigger: manual dispatch only, and only when the `confirm` input is
+# exactly "destroy-staging".
+#
+# What it removes: everything in the staging Terraform state — ECS
+# cluster/services, ALB, the API's DNS alias, VPC, RDS (no final
+# snapshot), ElastiCache, SQS, Secrets Manager secrets (no recovery
+# window), CloudWatch log groups and the Cognito pool.
+#
+# What it keeps (free or near-free, needed to provision again):
+#   • everything in infra/terraform/staging-bootstrap: the GitHub Actions
+#     deploy role (the identity this workflow runs as), the workload IAM
+#     roles and their permissions boundary, and the API's TLS certificate.
+#     They are not in this state, so the destroy cannot reach them.
+#   • the S3 state bucket, the DynamoDB lock table, the GitHub OIDC
+#     provider and the domain's Route 53 hosted zone (all created
+#     outside the staging Terraform configuration).
+# docs/runbook.md §7 explains how to delete those too, with admin
+# credentials, for a complete wipe of the account.
+#
+# Bringing staging back: set the MediatR license secret value again
+# (the secret is recreated empty), then run infra-staging.yml and
+# deploy-staging.yml.
+# ──────────────────────────────────────────────────────────────
+
+name: "Infrastructure – Staging Destroy"
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "destroy-staging" to delete the staging environment. This cannot be undone (no database snapshot is kept).'
+        required: true
+        type: string
+
+# Shares the group with infra-staging.yml: never destroy while an apply runs.
+concurrency:
+  group: terraform-staging
+  cancel-in-progress: false
+
+permissions:
+  id-token: write # OIDC → AssumeRoleWithWebIdentity
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  TF_WORKING_DIR: infra/terraform/staging
+  TF_VAR_FILE: terraform.staging.tfvars
+  NAME_PREFIX: auction-kings-staging
+
+jobs:
+  destroy:
+    name: Terraform Destroy
+    runs-on: ubuntu-latest
+    if: inputs.confirm == 'destroy-staging'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_wrapper: false
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_STAGING_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Terraform Init
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: terraform init -input=false
+
+      - name: Terraform Plan (destroy)
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: terraform plan -destroy -input=false -no-color -var-file="$TF_VAR_FILE" -out=destroy.tfplan
+
+      - name: Terraform Destroy
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: terraform apply -input=false -auto-approve destroy.tfplan
+
+      - name: Check nothing billable is left
+        # Uses only Describe permissions the deploy role already has. Anything listed here was
+        # created outside Terraform (or the destroy missed it) and is still costing money.
+        run: |
+          LEFT=0
+          report() { # $1 = label, $2 = command output
+            if [ -n "$2" ] && [ "$2" != "None" ]; then
+              echo "::error::$1 still exists: $2"
+              LEFT=1
+            fi
+          }
+          report "ECS cluster" "$(aws ecs describe-clusters --clusters "$NAME_PREFIX" \
+            --query "clusters[?status=='ACTIVE'].clusterName" --output text)"
+          report "Load balancer" "$(aws elbv2 describe-load-balancers \
+            --query "LoadBalancers[?starts_with(LoadBalancerName, '$NAME_PREFIX')].LoadBalancerName" --output text)"
+          report "RDS instance" "$(aws rds describe-db-instances \
+            --query "DBInstances[?starts_with(DBInstanceIdentifier, '$NAME_PREFIX')].DBInstanceIdentifier" --output text)"
+          report "ElastiCache replication group" "$(aws elasticache describe-replication-groups \
+            --query "ReplicationGroups[?starts_with(ReplicationGroupId, '$NAME_PREFIX')].ReplicationGroupId" --output text)"
+          report "NAT gateway" "$(aws ec2 describe-nat-gateways \
+            --filter Name=tag:Project,Values=auction-kings Name=state,Values=pending,available \
+            --query "NatGateways[].NatGatewayId" --output text)"
+          report "Elastic IP" "$(aws ec2 describe-addresses \
+            --filters Name=tag:Project,Values=auction-kings \
+            --query "Addresses[].PublicIp" --output text)"
+          report "VPC" "$(aws ec2 describe-vpcs \
+            --filters Name=tag:Project,Values=auction-kings \
+            --query "Vpcs[].VpcId" --output text)"
+          if [ "$LEFT" -ne 0 ]; then
+            exit 1
+          fi
+          echo "No billable staging resources left in ${AWS_REGION}."
+
+      - name: Summary
+        run: |
+          {
+            echo "### Staging destroyed"
+            echo ""
+            echo "Kept (staging-bootstrap): deploy role \`${NAME_PREFIX}-github-deploy\`, workload roles and boundary,"
+            echo "API certificate. Also kept: S3 state bucket, DynamoDB lock table, GitHub OIDC provider."
+            echo ""
+            echo "To bring staging back: set the MediatR license secret value, then run"
+            echo "**Infrastructure – Staging** and **Deploy to Staging**."
+          } >> "$GITHUB_STEP_SUMMARY"

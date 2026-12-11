@@ -5,7 +5,7 @@ using StackExchange.Redis;
 
 namespace AuctionKings.Infrastructure.RateLimiting;
 
-internal sealed class RedisRateLimiter : IRateLimiter
+internal sealed partial class RedisRateLimiter : IRateLimiter
 {
     private readonly IConnectionMultiplexer _multiplexer;
     private readonly RateLimitOptions _options;
@@ -14,6 +14,7 @@ internal sealed class RedisRateLimiter : IRateLimiter
     // Sliding window using a sorted set.
     // Members are scored by their request timestamp (ms).
     // ZREMRANGEBYSCORE prunes entries outside the window before counting.
+    // Returns a two-element array: { isAllowed (1/0), currentCount }.
     private const string SlidingWindowScript = """
         local key       = KEYS[1]
         local now       = tonumber(ARGV[1])
@@ -30,9 +31,9 @@ internal sealed class RedisRateLimiter : IRateLimiter
             redis.call('ZADD', key, now, tostring(now) .. ':' .. tostring(seq))
             redis.call('PEXPIRE', key, window_ms)
             redis.call('PEXPIRE', seq_key, window_ms)
-            return 1
+            return {1, count + 1}
         else
-            return 0
+            return {0, count}
         end
         """;
 
@@ -47,35 +48,48 @@ internal sealed class RedisRateLimiter : IRateLimiter
         _logger = logger;
     }
 
-    public async Task<bool> IsAllowedAsync(string key, CancellationToken cancellationToken = default)
+    public Task<RateLimitResult> IsAllowedAsync(string key, CancellationToken cancellationToken = default) =>
+        IsAllowedAsync(key, _options.MaxRequests, _options.Window, cancellationToken);
+
+    public async Task<RateLimitResult> IsAllowedAsync(
+        string key,
+        int limit,
+        TimeSpan window,
+        CancellationToken cancellationToken = default
+    )
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(window, TimeSpan.Zero);
+
         try
         {
             var db = _multiplexer.GetDatabase();
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            var windowMs = (long)_options.Window.TotalMilliseconds;
+            var windowMs = (long)window.TotalMilliseconds;
 
-            var result = await db.ScriptEvaluateAsync(
+            var result = (RedisResult[]?)await db.ScriptEvaluateAsync(
                 SlidingWindowScript,
                 keys: [new RedisKey(key)],
                 values:
                 [
                     new RedisValue(now.ToString(System.Globalization.CultureInfo.InvariantCulture)),
                     new RedisValue(windowMs.ToString(System.Globalization.CultureInfo.InvariantCulture)),
-                    new RedisValue(_options.MaxRequests.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                    new RedisValue(limit.ToString(System.Globalization.CultureInfo.InvariantCulture)),
                 ]
             );
 
-            return (long)result == 1;
+            var isAllowed = result is not null && (long)result[0] == 1;
+            var count = result is not null ? (int)(long)result[1] : 0;
+
+            return new RateLimitResult(isAllowed, count);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(
-                ex,
-                "Rate limiter Redis error for key {Key}. Failing open.",
-                key
-            );
-            return true;
+            LogRateLimiterError(_logger, ex, key);
+            return new RateLimitResult(IsAllowed: true, CurrentCount: 0, IsError: true);
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Rate limiter Redis error for key {Key}. Failing open.")]
+    private static partial void LogRateLimiterError(ILogger logger, Exception ex, string key);
 }
