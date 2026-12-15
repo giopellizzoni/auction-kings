@@ -473,7 +473,7 @@ $RECYCLE.BIN/
 **/obj/
 /packages/
 riderModule.iml
-/_ReSharper.Caches/```
+/_ReSharper.Caches/
 *.dll
 *.exe
 *.exe.config
@@ -490,3 +490,9 @@ docker/secrets/cognito_app_client_id.txt
 
 # NBomber load test reports
 **/reports/
+
+# Local AI assistant files
+.codex/
+AGENTS.md
+.claude/settings.local.json
+.claude/agent-memory/

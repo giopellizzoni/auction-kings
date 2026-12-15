@@ -2,9 +2,8 @@
 *.tfstate
 *.tfstate.*
 .terraform/
-.terraform.lock.hcl
 
-# Secret variable files — use tfvars.example as template
+# Local variable overrides, they may hold secrets (the committed values are in terraform.staging.tfvars)
 terraform.tfvars
 *.auto.tfvars
 

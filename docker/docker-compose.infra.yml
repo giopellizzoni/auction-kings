@@ -70,7 +70,7 @@ services:
       - "127.0.0.1:4566:4566"
 
   moto:
-    image: motoserver/moto:5.2.6
+    image: motoserver/moto:5.2.7
     container_name: infra-moto
     restart: unless-stopped
     command: ["-H", "0.0.0.0", "-p", "5555"]
@@ -89,7 +89,7 @@ services:
       - "127.0.0.1:5555:5555"
 
   moto-init:
-    image: amazon/aws-cli:2.43.3
+    image: amazon/aws-cli:2.43.5
     container_name: infra-moto-init
     restart: "no"
     depends_on:
@@ -131,7 +131,7 @@ services:
       - "9090:9090"
 
   grafana:
-    image: grafana/grafana:13.3.2
+    image: grafana/grafana:13.4.0
     container_name: infra-grafana
     restart: unless-stopped
     environment:
